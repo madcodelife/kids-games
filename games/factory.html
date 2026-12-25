@@ -1,0 +1,1237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>造车工厂</title>
+<style>
+  body { background: #E8BFA0; }
+  canvas { position: fixed; left: 0; top: 0; display: block; }
+  #grain { pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="grain"></canvas>
+<script src="../kit.js"></script>
+<script>
+'use strict';
+// ───────────────────────── 颜色与小工具 ─────────────────────────
+// 全部颜色都偏向同一束暖光；影子统一用梅子色，不用黑
+// 每一章（选关墙的一行，5 辆车）一套海报配色：主色、亮色、深色、墙面、三种纸
+const SETS = [
+  { c: ['#CB4B35', '#E2A83F', '#2F5279'], wall: '#E0A58C', paper: ['#F3E6CE', '#EBC7A6', '#EFD49C'] },
+  { c: ['#A8353D', '#EBBE78', '#2C6B69'], wall: '#8DB3AA', paper: ['#D3E0D2', '#EDE6CC', '#B4CCC4'] },
+  { c: ['#E2755B', '#9FC7B4', '#3A3F78'], wall: '#A597BC', paper: ['#DCD2E4', '#EEDAD2', '#C3C5DF'] },
+  { c: ['#7E3F64', '#E4924E', '#2A6B7C'], wall: '#B3B388', paper: ['#E9E3C4', '#D0D5AE', '#EFCFA4'] },
+];
+let [R, Y, B] = SETS[0].c; const usePal = i => { [R, Y, B] = SETS[i].c; return i; };
+const K = '#2C2935', W0 = '#F6EEE0', S = '#A9C4C3', P = '#E2AA93', TAN = '#D2BB97', CREAM = '#EFE3CE', PLUM = '#4B3247';
+const FONT = '"PingFang SC","Hiragino Sans GB","Heiti SC",sans-serif';
+const PI = Math.PI, TAU = PI * 2, { sin, cos, min, max, abs, hypot, floor, round, random, sqrt, atan2 } = Math;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => 1 - (1 - t) ** 3;
+const smooth = t => t * t * (3 - 2 * t);
+const back = t => 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
+const hash = n => { const s = sin(n * 127.1 + 11.7) * 43758.5453; return s - floor(s); };
+const pick = a => a[random() * a.length | 0];
+const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, t) => { const p = rgb(a), q = rgb(b); return '#' + p.map((v, i) => round(lerp(v, q[i], t)).toString(16).padStart(2, '0')).join(''); };
+const al = (c, a) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${a})`; };
+const lin = (g, x0, y0, x1, y1, ...st) => { const q = g.createLinearGradient(x0, y0, x1, y1); st.forEach((c, i) => q.addColorStop(i / (st.length - 1), c)); return q; };
+const rad = (g, x, y, r0, r1, ...st) => { const q = g.createRadialGradient(x, y, r0, x, y, r1); st.forEach((c, i) => q.addColorStop(i / (st.length - 1), c)); return q; };
+
+// 画基本形：都以中心点定位
+function disc(g, c, x, y, r) { g.fillStyle = c; g.beginPath(); g.arc(x, y, max(0, r), 0, TAU); g.fill(); }
+function box(g, c, x, y, w, h, r = 0) { g.fillStyle = c; g.beginPath(); if (r) g.roundRect(x - w / 2, y - h / 2, w, h, r); else g.rect(x - w / 2, y - h / 2, w, h); g.fill(); }
+function pie(g, c, x, y, r, a0, a1) { g.fillStyle = c; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, a0, a1); g.fill(); }
+function dome(g, c, x, y, rx, ry = rx) { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0, PI, TAU); g.fill(); }
+function poly(g, c, ...p) { g.fillStyle = c; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); g.fill(); }
+function line(g, c, w, ...p) { g.strokeStyle = c; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); }
+function star(g, c, x, y, r, rot = 0) { g.fillStyle = c; g.beginPath(); for (let i = 0; i < 10; i++) { const a = rot - PI / 2 + i * PI / 5, q = i % 2 ? r * .52 : r; g.lineTo(x + cos(a) * q, y + sin(a) * q); } g.closePath(); g.lineJoin = 'round'; g.lineWidth = r * .16; g.strokeStyle = c; g.stroke(); g.fill(); }
+// 玻璃：上深下浅，映着天光，一道斜的反光
+function glass(g, x, y, w, h, r = 6) {
+  g.save(); g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, r); g.clip();
+  g.fillStyle = lin(g, x, y - h / 2, x, y + h / 2, '#27405A', '#4F7788', '#9DBDBB'); g.fillRect(x - w / 2, y - h / 2, w, h);
+  const q = h * .55, a = x - w * .3; g.globalAlpha = .3; poly(g, '#FFF4DF', a, y + h / 2, a + min(26, w * .3), y + h / 2, a + min(26, w * .3) + q, y - h / 2, a + q, y - h / 2); g.globalAlpha = .16; poly(g, '#FFF4DF', a + min(36, w * .4), y + h / 2, a + min(44, w * .5), y + h / 2, a + min(44, w * .5) + q, y - h / 2, a + min(36, w * .4) + q, y - h / 2);
+  g.globalAlpha = .35; g.fillStyle = '#1A2838'; g.fillRect(x - w / 2, y - h / 2, w, 3.5); g.restore();
+}
+// 孔版印刷的颗粒：从上到下越来越密
+const cvsOf = (w, h) => { const c = document.createElement('canvas'); c.width = max(1, Math.ceil(w)); c.height = max(1, Math.ceil(h)); return c; };
+const stip = (() => {
+  const c = cvsOf(300, 300), g = c.getContext('2d'), d = g.createImageData(300, 300);
+  for (let y = 0, i = 0; y < 300; y++) for (let x = 0; x < 300; x++, i += 4) { const t = y / 300; d.data[i] = 75; d.data[i + 1] = 42; d.data[i + 2] = 74; d.data[i + 3] = random() < t ** 1.7 * .62 ? 92 : 0; }
+  g.putImageData(d, 0, 0); return c;
+})();
+const fleck = (() => { // 均匀的油墨飞白
+  const c = cvsOf(256, 256), g = c.getContext('2d'), d = g.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { const r = random(), l = r > .5; d.data[i] = l ? 255 : 60; d.data[i + 1] = l ? 246 : 36; d.data[i + 2] = l ? 228 : 58; d.data[i + 3] = r > .99 ? 30 : r < .014 ? 22 : random() * 11; } g.putImageData(d, 0, 0); return c;
+})();
+// 在当前裁剪区域里铺一层颗粒阴影（覆盖 w×h，中心在原点）
+function shade(g, w, h, a = .5, from = 0) { g.save(); g.globalAlpha *= a; const t = clamp(h, 60, 420); for (let x = -w / 2; x < w / 2; x += t) g.drawImage(stip, x, -h / 2 + h * from, t, h * (1 - from)); g.restore(); }
+
+// ───────────────────────── 零件 ─────────────────────────
+// 坐标：x 向右为车头，y 向上为负，单位是“图纸单位”。o：r 角度 f/fy 翻转 c 圆角 a 梯形/平行四边形参数
+// wh 车轮 on 贴在别的零件上（窗户等） fix 一开始就装好 d 细节
+const mk = (k, x, y, w, h, col, o) => ({ k, x, y, w, h, col, r: 0, f: 1, fy: 1, a: .6, c: 0, ...o });
+// 曲线车身：给出上沿的点（从车尾到车头），底边是平的
+function sp(bot, top, col, o) {
+  const xs = top.map(p => p[0]), ys = top.map(p => p[1]), x0 = min(...xs), x1 = max(...xs), y0 = min(...ys), cx = (x0 + x1) / 2, pts = [];
+  for (let i = 0; i < top.length - 1; i++) { const a = top[max(0, i - 1)], b = top[i], c = top[i + 1], d = top[min(top.length - 1, i + 2)]; for (let j = 0; j < 8; j++) { const t = j / 8, q = k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3); pts.push([q(0), q(1)]); } }
+  pts.push(top.at(-1), [x1 - 6, bot], [x0 + 6, bot]); const my = min(...pts.map(p => p[1])), cy = (my + bot) / 2; return mk('sp', cx, cy, x1 - x0, bot - my, col, { pts: pts.map(([x, y]) => [x - cx, y - cy]), ...o });
+}
+const HUB = (g, r, c) => { disc(g, '#5B5561', 0, 0, r * .8); disc(g, W0, 0, 0, r * .72); g.fillStyle = c; for (const a of [0, PI]) { g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * .72, a, a + PI / 2); g.fill(); } disc(g, K, 0, 0, r * .19); disc(g, W0, 0, 0, r * .075); };
+const wheelD = c => (g, w) => HUB(g, w / 2, c);
+const spokeD = c => (g, w) => {
+  const r = w / 2; g.globalCompositeOperation = 'source-over'; disc(g, c, 0, 0, r); disc(g, '#3A3340', 0, 0, r * .8);
+  for (let i = 0; i < 5; i++) line(g, c, r * .1, cos(i * PI / 5) * r * .84, sin(i * PI / 5) * r * .84, -cos(i * PI / 5) * r * .84, -sin(i * PI / 5) * r * .84);
+  disc(g, c, 0, 0, r * .28); disc(g, W0, 0, 0, r * .1);
+};
+const wh = (x, r, c = Y, o) => mk('circle', x, -r, r * 2, r * 2, K, { wh: 1, d: wheelD(c), ...o });
+const tw = (x, r, c = R, o) => mk('circle', x, -r, r * 2, r * 2, K, { wh: 1, d: spokeD(c), ...o });
+
+function shapePath(g, p) {
+  const w = p.w / 2, h = p.h / 2; g.beginPath();
+  switch (p.k) {
+    case 'rect': p.c ? g.roundRect(-w, -h, p.w, p.h, p.c) : g.roundRect(-w, -h, p.w, p.h, min(3, w)); break;
+    case 'circle': g.ellipse(0, 0, w, h, 0, 0, TAU); break;
+    case 'semi': g.ellipse(0, h, w, p.h, 0, PI, TAU); g.closePath(); break;
+    case 'tri': g.moveTo(0, -h); g.lineTo(w, h); g.lineTo(-w, h); g.closePath(); break;
+    case 'rtri': g.moveTo(-w, -h); g.lineTo(w, h); g.lineTo(-w, h); g.closePath(); break;
+    case 'quarter': g.moveTo(-w, h); g.lineTo(-w, -h); g.ellipse(-w, h, p.w, p.h, 0, -PI / 2, 0); g.closePath(); break;
+    case 'trap': g.moveTo(-w * p.a, -h); g.lineTo(w * p.a, -h); g.lineTo(w, h); g.lineTo(-w, h); g.closePath(); break;
+    case 'para': g.moveTo(-w + p.a, -h); g.lineTo(w, -h); g.lineTo(w - p.a, h); g.lineTo(-w, h); g.closePath(); break;
+    case 'plus': { const t = p.w / 6; g.moveTo(-t, -h); for (const [x, y] of [[t, -h], [t, -t], [w, -t], [w, t], [t, t], [t, h], [-t, h], [-t, t], [-w, t], [-w, -t], [-t, -t]]) g.lineTo(x, y); g.closePath(); break; }
+    case 'sp': for (const [x, y] of p.pts) g.lineTo(x, y); g.closePath(); break;
+    case 'wheel': { const q = WHEELS[p.wt].pts; for (const [x, y] of q) g.lineTo(x * p.R, y * p.R); g.closePath(); break; }
+  }
+}
+// 在已经平移旋转好的坐标里画一个零件：底色 → 细节 → 统一的左上暖光、右下梅子色颗粒 → 像厚卡纸一样的受光边
+function drawPart(g, p) { if (p.pal) { usePal(p.pal); try { paintPart(g, p); } finally { usePal(0); } } else paintPart(g, p); }
+function paintPart(g, p) {
+  g.save(); const flip = () => (p.f < 0 || p.fy < 0) && g.scale(p.f, p.fy); flip();
+  shapePath(g, p); g.fillStyle = p.col; g.fill(); g.clip();
+  if (p.pat === 'stripe') { g.globalAlpha = .86; for (let x = -p.w; x < p.w; x += 52) poly(g, W0, x, p.h / 2, x + 22, p.h / 2, x + 22 + p.h * .5, -p.h / 2, x + p.h * .5, -p.h / 2); g.globalAlpha = 1; }
+  if (p.pat === 'dot') for (let i = 0, y = -p.h / 2 + 18; y < p.h / 2; y += 36, i++) for (let x = -p.w / 2 + (i % 2 ? 36 : 14); x < p.w / 2; x += 44) disc(g, W0, x, y, 8);
+  if (p.d) p.d(g, p.w, p.h);
+  for (const [x, y, r] of p.arch || []) { disc(g, mix(p.col, K, .72), x * p.f, y, r + 9); }
+  if (p.wh && p.k === 'circle') { g.restore(); return; } // 圆轮会转，光另外盖
+  flip(); g.save(); g.rotate(-p.r * PI / 180); const w = p.bw || p.w, h = p.bh || p.h, sml = min(w, h) < 26;
+  g.globalCompositeOperation = 'multiply'; g.fillStyle = lin(g, -min(w, h) * .22, -h / 2, min(w, h) * .22, h / 2, '#ffffff', '#ffffff', p.col === W0 || p.col === S ? '#CDB4B8' : '#B78D9C'); g.fillRect(-w, -h, w * 2, h * 2);
+  if (!sml) shade(g, w, h, p.col === K ? .2 : .42, .1);
+  g.globalCompositeOperation = 'screen'; g.fillStyle = lin(g, -min(w, h) * .3, -h / 2, min(w, h) * .1, h * .3, 'rgba(255,214,160,.34)', 'rgba(255,214,160,0)'); g.fillRect(-w, -h, w * 2, h * 2);
+  g.globalCompositeOperation = 'source-over'; g.restore(); flip();
+  const e = sml ? .7 : 1.5; g.save(); g.translate(e * p.f, e * 1.3 * p.fy); shapePath(g, p); g.strokeStyle = 'rgba(255,241,214,.5)'; g.lineWidth = 2.6; g.stroke(); g.restore();
+  g.save(); g.translate(-e * p.f, -e * 1.3 * p.fy); shapePath(g, p); g.strokeStyle = 'rgba(62,28,58,.26)'; g.lineWidth = 2.6; g.stroke(); g.restore(); g.restore();
+}
+const headlight = (x, y, r = 13) => g => { disc(g, 'rgba(62,28,58,.3)', x + 1, y + 2, r + 2); disc(g, '#C9B79C', x, y, r + 1); g.fillStyle = rad(g, x - r * .3, y - r * .3, 1, r * 1.2, '#FFFBEA', '#FFE3A0', '#E9AE4B'); g.beginPath(); g.arc(x, y, r - 1.5, 0, TAU); g.fill(); };
+const seam = (...p) => g => line(g, 'rgba(50,22,48,.36)', 2, ...p);
+const grip = (x, y, w = 24) => g => { box(g, 'rgba(50,22,48,.35)', x, y + 2.5, w, 6, 3); box(g, '#EADFCB', x, y, w, 5, 2.5); };
+const many = (...f) => (g, w, h) => f.forEach(q => q(g, w, h));
+const winRow = n => (g, w, h) => { const q = w / n; for (let i = 0; i < n; i++) glass(g, -w / 2 + q * (i + .5), 0, q + 1, h, 0); for (let i = 1; i < n; i++) box(g, '#26313F', -w / 2 + q * i, 0, 6, h); };
+const pane = (g, w, h) => glass(g, 0, 0, w, h, 0);
+const portD = (g, w) => { disc(g, '#8E8790', 0, 0, w * .43); g.save(); g.beginPath(); g.arc(0, 0, w * .36, 0, TAU); g.clip(); glass(g, 0, 0, w, w, 0); g.restore(); };
+
+// ───────────────────────── 20 辆车 ─────────────────────────
+// mode：tint 剪影带颜色 / line 有分割线 / none 没有分割线；rot 要转方向；extra 多余零件个数
+const winAt = (x, y, w, h, r = 8) => g => { box(g, 'rgba(50,22,48,.3)', x, y, w + 7, h + 7, r + 3); glass(g, x, y, w, h, r); };
+const V = [
+  { pal: usePal(0), id: 'beetle', name: '小汽车', say: '把红色小汽车拼起来吧！', kind: 'road', mode: 'tint', theme: 0, lamp: [178, -100], track: 'flat hill dots wall hill jump', parts: [
+    sp(-40, [[-192, -52], [-191, -88], [-166, -126], [-118, -168], [-62, -208], [-6, -221], [50, -209], [94, -170], [118, -146], [156, -136], [184, -110], [193, -78], [192, -52]], R, { d: (g) => {
+      const py = 90.5; g.save(); g.translate(0, py); // 回到以车身底边为 0 的坐标
+      const w = f => { g.beginPath(); f(); g.closePath(); }; const clipGlass = f => { g.save(); w(f); g.clip(); glass(g, 0, -140, 260, 92, 0); g.restore(); g.strokeStyle = '#E9D8BC'; g.lineWidth = 4; w(f); g.stroke(); };
+      clipGlass(() => { g.moveTo(-98, -106); g.quadraticCurveTo(-76, -160, -12, -166); g.lineTo(-12, -106); }); clipGlass(() => { g.moveTo(4, -106); g.lineTo(4, -166); g.quadraticCurveTo(52, -164, 84, -106); });
+      line(g, '#E9D8BC', 3.5, -170, -74, 178, -74); line(g, 'rgba(50,22,48,.36)', 2, -4, -104, -4, -16, 74, -16); line(g, 'rgba(50,22,48,.36)', 2, 88, -104, 80, -60); grip(22, -88, 26)(g); headlight(172, -66, 14)(g); box(g, '#F0A24A', -181, -58, 12, 18, 5); box(g, '#D8C7AB', 180, -14, 40, 12, 6); box(g, '#D8C7AB', -180, -14, 40, 12, 6); g.restore(); } }),
+    wh(-112, 46), wh(112, 46)] },
+  { pal: usePal(0), id: 'truck', name: '大卡车', say: '大卡车要装货啦，拼一拼！', kind: 'road', mode: 'tint', theme: 2, lamp: [200, -86], track: 'flat bumps wall hill spring', parts: [
+    mk('rect', 6, -62, 436, 22, K, { fix: 1, c: 5 }),
+    mk('rect', -78, -166, 268, 186, Y, { c: 7, d: (g, w, h) => { disc(g, W0, -24, 4, 58); pie(g, R, -24, 4, 58, -PI / 2, PI / 2); poly(g, B, 34, 62, 92, 62, 92, -54); line(g, 'rgba(50,22,48,.2)', 2, -112, -92, -112, 92); line(g, 'rgba(50,22,48,.2)', 2, 112, -92, 112, 92); box(g, W0, 0, -80, w, 5); } }),
+    sp(-72, [[68, -78], [68, -216], [74, -224], [138, -224], [156, -214], [182, -152], [200, -140], [205, -120], [205, -78]], B, { d: g => { g.save(); g.translate(-136.5, 148); g.save(); g.beginPath(); g.moveTo(92, -148); g.lineTo(92, -204); g.lineTo(136, -204); g.quadraticCurveTo(146, -204, 150, -194); g.lineTo(168, -148); g.closePath(); g.clip(); glass(g, 130, -176, 84, 60, 0); g.restore(); line(g, 'rgba(20,16,40,.4)', 2, 84, -210, 84, -84, 160, -84, 172, -140); grip(100, -132, 20)(g); headlight(194, -104, 11)(g); box(g, W0, 136, -76, 140, 6); g.restore(); } }),
+    wh(-118, 46, R), wh(134, 46, R)] },
+  { pal: usePal(0), id: 'bus', name: '公共汽车', say: '公共汽车，大家都来坐！', kind: 'road', mode: 'tint', theme: 0, lamp: [226, -78], track: 'flat hill water dots wall jump', parts: [
+    mk('rect', 0, -146, 460, 204, R, { c: [26, 46, 16, 16], d: (g, w) => { box(g, W0, 0, 34, w, 12); box(g, mix(R, W0, .16), 0, -90, w, 26); headlight(212, 66, 12)(g); for (const x of [-60, 60]) line(g, 'rgba(50,22,48,.22)', 2, x, 44, x, 100); box(g, '#D8C7AB', 0, 97, w, 8); } }),
+    mk('rect', 46, -188, 344, 72, S, { on: 1, c: [8, 34, 8, 8], d: winRow(4) }),
+    mk('rect', -178, -140, 66, 150, Y, { on: 1, c: 8, d: (g) => { winAt(0, -20, 44, 82, 6)(g); grip(16, 42, 14)(g); } }),
+    wh(-86, 46, B), wh(134, 46, B)] },
+  { pal: usePal(0), id: 'coupe', name: '小跑车', say: '尖尖的三角形，放在车头！', kind: 'road', mode: 'line', theme: 4, lamp: [214, -84], track: 'flat jump bumps wall hill spring', parts: [
+    mk('semi', -44, -170, 236, 84, B, { d: (g) => { g.save(); g.beginPath(); g.ellipse(0, 46, 98, 72, 0, PI, TAU); g.closePath(); g.clip(); glass(g, 0, 10, 200, 76, 0); g.restore(); box(g, B, -14, 6, 10, 90); } }),
+    mk('rtri', -204, -92, 80, 78, Y, { f: -1, d: g => { box(g, R, -30, 14, 16, 12, 4); } }),
+    mk('rect', -16, -92, 298, 78, B, { d: (g, w) => { box(g, W0, 0, 12, w, 6); seam(-88, -39, -76, 30, 44, 30, 56, -39)(g); grip(-50, -18, 24)(g); } }),
+    mk('rtri', 194, -92, 122, 78, Y, { d: g => { headlight(4, 20, 11)(g); line(g, 'rgba(50,22,48,.3)', 2, -61, 12, 26, 12); } }),
+    wh(-104, 48, R), wh(118, 48, R)] },
+  { pal: usePal(0), id: 'loco', name: '小火车头', say: '呜呜呜！小火车头要出发啦！', kind: 'rail', mode: 'line', theme: 2, lamp: [196, -150], fx: [['smoke', 130, -262]], wagons: 2, track: 'flat hill tunnel wall dots hill', parts: [
+    mk('rect', 0, -70, 400, 20, K, { fix: 1, c: 4 }), mk('rect', -112, -270, 176, 18, K, { fix: 1, c: 9 }),
+    mk('rtri', 226, -42, 62, 64, Y, { d: (g) => { for (let i = -2; i < 3; i++) line(g, 'rgba(60,28,58,.55)', 4, i * 14 - 6, 40, i * 14 - 30, -40); } }),
+    mk('trap', 130, -222, 66, 76, K, { fy: -1, a: .6, d: g => { box(g, Y, 0, 31, 80, 8); box(g, R, 0, -28, 80, 8); } }),
+    mk('semi', 46, -204, 70, 38, Y),
+    mk('rect', 62, -134, 250, 106, B, { c: [0, 24, 24, 0], d: (g, w, h) => { for (const x of [-84, -14, 56]) { box(g, Y, x, 0, 6, h); } disc(g, '#E9D8BC', 112, 0, 0); headlight(110, -16, 13)(g); line(g, 'rgba(255,238,210,.3)', 3, -120, 26, 100, 26); } }),
+    mk('rect', -112, -170, 136, 184, R, { d: (g) => { winAt(10, -36, 76, 64, 10)(g); box(g, Y, 0, 20, 136, 5); box(g, Y, 0, 74, 136, 5); disc(g, Y, 0, 47, 14); disc(g, R, 0, 47, 9); } }),
+    tw(-128, 52), tw(-10, 52), tw(134, 36, Y)] },
+  { pal: usePal(1), id: 'plane', name: '大飞机', say: '大飞机，给它装上翅膀！', kind: 'fly', mode: 'line', theme: 1, parts: [
+    mk('rect', -70, -58, 8, 50, '#6B6470', { fix: 1 }), mk('rect', 140, -58, 8, 50, '#6B6470', { fix: 1 }), wh(-70, 20, Y, { fix: 1 }), wh(140, 20, Y, { fix: 1 }),
+    sp(-192, [[-206, -198], [-218, -288], [-176, -290], [-150, -262], [-112, -202], [-88, -196]], B, { d: g => { disc(g, W0, -36, -10, 15); pie(g, Y, -36, -10, 15, 0, PI); } }),
+    sp(-98, [[-214, -170], [-206, -190], [-160, -200], [-60, -203], [60, -203], [118, -203], [132, -201], [138, -194], [138, -150], [138, -104]], W0, { d: (g, w, h) => { box(g, R, 0, 14, w, 12); box(g, B, 0, 25, w, 5); line(g, 'rgba(50,22,48,.18)', 2, 128, -50, 128, 50); } }),
+    mk('semi', 184, -150, 105, 92, W0, { r: 90, d: g => { g.save(); g.rotate(-PI / 2); box(g, R, 0, 12, 120, 12); box(g, B, 0, 23, 120, 5); g.beginPath(); g.moveTo(-26, -12); g.lineTo(-22, -34); g.lineTo(6, -34); g.quadraticCurveTo(18, -26, 24, -12); g.closePath(); g.clip(); glass(g, 0, -22, 60, 34, 0); g.restore(); } }),
+    mk('para', -164, -156, 112, 24, B, { a: 44, on: 1 }),
+    mk('circle', -76, -170, 34, 34, W0, { on: 1, d: portD }), mk('circle', -20, -170, 34, 34, W0, { on: 1, d: portD }), mk('circle', 36, -170, 34, 34, W0, { on: 1, d: portD }),
+    mk('para', -16, -98, 214, 62, R, { a: 108, on: 1, d: (g) => { box(g, W0, 0, 24, 220, 5); line(g, 'rgba(50,22,48,.24)', 2, -30, 31, 70, -31); } })] },
+  { pal: usePal(1), id: 'tractor', name: '拖拉机', say: '一个大轮子，一个小轮子！', kind: 'road', mode: 'line', theme: 1, lamp: [186, -142], fx: [['smoke', 112, -266]], track: 'flat bumps water hill seesaw wall', parts: [
+    mk('rect', 20, -86, 300, 28, K, { fix: 1, c: 5 }),
+    mk('rect', 112, -218, 16, 90, K, { c: 6, d: g => box(g, Y, 0, -30, 18, 7) }),
+    mk('trap', -66, -226, 176, 136, S, { a: .8, d: (g) => { glass(g, 0, 0, 180, 140, 0); line(g, R, 12, -84, 68, -67, -70); line(g, R, 12, 84, 68, 67, -70); line(g, R, 6, 12, 68, 12, -70); box(g, R, 0, 64, 180, 12); } }),
+    mk('rect', -66, -304, 186, 20, R, { c: 10 }),
+    mk('rect', 92, -136, 196, 92, R, { c: [0, 36, 6, 0], d: (g) => { for (let i = 0; i < 5; i++) box(g, 'rgba(50,20,46,.55)', -52 + i * 15, 2, 6, 44, 3); line(g, W0, 4, -98, -30, 98, -30); headlight(76, -10, 11)(g); } }),
+    mk('semi', -98, -174, 224, 88, Y, { d: g => { g.strokeStyle = 'rgba(255,240,210,.4)'; g.lineWidth = 4; g.beginPath(); g.ellipse(0, 44, 98, 74, 0, PI, TAU); g.stroke(); } }),
+    wh(-98, 92, Y, { d: (g, w) => { const r = w / 2; for (let i = 0; i < 18; i++) { g.save(); g.rotate(i * TAU / 18); g.fillStyle = '#4B4656'; g.beginPath(); g.moveTo(r * .84, -r * .06); g.lineTo(r, -r * .02); g.lineTo(r, r * .08); g.lineTo(r * .84, r * .03); g.fill(); g.restore(); } g.scale(.96, .96); HUB(g, r, Y); } }), wh(142, 48, Y)] },
+  { pal: usePal(1), id: 'bullet', name: '高速动车', say: '动车跑得最快啦，嗖！', kind: 'rail', mode: 'line', theme: 3, lamp: [296, -66], wagons: 1, wagonK: 'bullet', fast: 1.25, track: 'flat hill tunnel dots hill tunnel wall', parts: [
+    tw(-212, 21, '#8A8390', { fix: 1 }), tw(-124, 21, '#8A8390', { fix: 1 }), tw(40, 21, '#8A8390', { fix: 1 }), tw(128, 21, '#8A8390', { fix: 1 }),
+    mk('tri', -160, -200, 74, 34, K, { d: g => { g.globalCompositeOperation = 'source-over'; } }),
+    mk('rect', -152, -110, 212, 146, W0, { c: [14, 0, 0, 12], d: (g, w) => { box(g, B, 0, 60, w, 26); box(g, '#DCCFBD', 0, -66, w, 14); } }),
+    mk('rect', 40, -110, 164, 146, W0, { d: (g, w) => { box(g, B, 0, 60, w, 26); box(g, '#DCCFBD', 0, -66, w, 14); line(g, 'rgba(50,22,48,.25)', 2, 58, -44, 58, 46); } }),
+    sp(-37, [[123, -183], [150, -182], [196, -166], [244, -128], [290, -86], [312, -58], [310, -44]], R, { d: (g, w) => { box(g, B, 0, 60, w, 26); g.strokeStyle = W0; g.lineWidth = 7; g.beginPath(); g.moveTo(-96, 20); g.quadraticCurveTo(10, 26, 96, 50); g.stroke(); g.save(); g.translate(54, 28); g.rotate(.7); box(g, '#FFE9B4', 0, 0, 34, 9, 4.5); g.restore(); } }),
+    mk('rect', -152, -142, 170, 42, S, { on: 1, c: 12, d: winRow(4) }), mk('rect', 34, -142, 112, 42, S, { on: 1, c: 12, d: winRow(2) }),
+    sp(-124, [[150, -128], [152, -156], [168, -164], [196, -150], [226, -126]], K, { on: 1, d: g => { glass(g, 0, 0, 90, 60, 0); } }),
+    mk('rect', -56, -94, 356, 13, R, { on: 1, c: 6 })] },
+  { pal: usePal(1), id: 'fire', name: '消防车', say: '呜哇呜哇！消防车来啦！', kind: 'road', mode: 'line', extra: 1, theme: 1, lamp: [212, -112], siren: [138, -248], track: 'flat bumps jump wall water spring wall', parts: [
+    mk('rect', 0, -60, 430, 20, K, { fix: 1, c: 5 }), mk('rect', 224, -74, 18, 38, '#D8C7AB', { fix: 1, c: 6 }),
+    mk('semi', 138, -240, 60, 28, '#2F5279', { d: g => { g.fillStyle = 'rgba(190,220,255,.5)'; g.beginPath(); g.ellipse(-8, 8, 12, 14, 0, PI, TAU); g.fill(); } }),
+    mk('rect', -74, -236, 318, 32, W0, { r: -7, c: 5, d: (g, w, h) => { box(g, '#8C7F8C', 0, 0, w, h - 14); for (let x = -w / 2 + 14; x < w / 2; x += 26) box(g, W0, x, 0, 7, h); } }),
+    mk('rect', -74, -138, 290, 134, R, { c: [8, 0, 0, 8], d: (g, w) => { box(g, W0, 0, 50, w, 9); box(g, Y, 0, 60, w, 4); line(g, W0, 3, -140, -56, 140, -56); seam(18, -50, 18, 44)(g); } }),
+    sp(-72, [[73, -78], [73, -220], [80, -228], [158, -228], [184, -216], [204, -178], [214, -140], [218, -84]], R, { d: (g, w) => { box(g, W0, 0, 54, w, 9); box(g, Y, 0, 64, w, 4); headlight(56, 26, 12)(g); seam(-56, -66, -56, 44)(g); grip(-42, 6, 18)(g); } }),
+    sp(-154, [[94, -160], [94, -204], [100, -210], [156, -210], [172, -202], [192, -160]], S, { on: 1, d: (g, w, h) => { glass(g, 0, 0, w, h, 0); box(g, R, -8, 0, 6, h); } }),
+    mk('rect', -150, -140, 96, 78, '#DACDBB', { on: 1, c: 6, d: (g, w) => { for (let i = -3; i < 4; i++) box(g, 'rgba(70,40,68,.25)', 0, i * 11, w, 2); grip(0, 28, 26)(g); } }),
+    mk('circle', -34, -140, 80, 80, Y, { on: 1, d: g => { for (const r of [30, 22, 14]) { g.strokeStyle = 'rgba(66,30,56,.5)'; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); } disc(g, W0, 0, 0, 6); } }),
+    wh(-160, 46, Y), wh(-54, 46, Y), wh(146, 46, Y)] },
+  { pal: usePal(1), id: 'digger', name: '挖掘机', say: '挖掘机，长长的手臂挖呀挖！', kind: 'road', mode: 'line', theme: 2, tread: [0, -44, 296, 88], hw: [[-104, 44], [0, 44], [104, 44]], slow: .85, track: 'flat bumps wall hill seesaw wall bumps', parts: [
+    mk('rect', 0, -98, 110, 26, K, { fix: 1 }),
+    mk('rect', 0, -44, 300, 88, K, { c: 44, d: (g) => { box(g, '#4B4656', 0, 0, 268, 58, 29); for (const x of [-100, -34, 34, 100]) { disc(g, Y, x, 0, 21); disc(g, mix(Y, PLUM, .3), x, 0, 13); disc(g, W0, x, 0, 5); } } }),
+    mk('rect', 144, -246, 200, 38, Y, { r: -50, c: 19, d: (g, w) => { line(g, 'rgba(70,34,40,.35)', 3, -60, -8, 60, -8); disc(g, K, -w / 2 + 19, 0, 8); disc(g, K, w / 2 - 19, 0, 8); } }),
+    mk('rect', 236, -232, 176, 30, R, { r: 66, c: 15, d: (g, w) => { disc(g, K, -w / 2 + 16, 0, 7); disc(g, K, w / 2 - 16, 0, 7); } }),
+    mk('quarter', 254, -122, 92, 84, B, { f: -1, fy: -1, d: (g) => { for (let i = 0; i < 4; i++) poly(g, W0, -46, -28 + i * 17, -32, -22 + i * 17, -46, -16 + i * 17); } }),
+    mk('quarter', -166, -158, 78, 100, R, { f: -1, d: g => line(g, 'rgba(255,238,210,.35)', 3, -39, 30, 30, 30) }),
+    mk('rect', -16, -158, 224, 100, Y, { d: (g, w) => { for (let i = 0; i < 5; i++) box(g, 'rgba(66,30,50,.6)', -84 + i * 13, 4, 5, 44, 2.5); line(g, 'rgba(66,30,50,.25)', 2, -112, -30, 112, -30); g.save(); g.beginPath(); g.rect(40, 26, 72, 24); g.clip(); for (let x = 30; x < 130; x += 22) poly(g, K, x, 50, x + 11, 50, x + 35, 26, x + 24, 26); g.restore(); } }),
+    sp(-208, [[-50, -212], [-50, -304], [-42, -312], [32, -312], [54, -300], [74, -256], [74, -212]], B, { d: g => { grip(-44, 26, 14)(g); } }),
+    sp(-226, [[-36, -230], [-36, -294], [-30, -299], [26, -299], [40, -291], [60, -252], [60, -230]], S, { on: 1, d: (g, w, h) => { glass(g, 0, 0, w, h, 0); box(g, B, -4, 0, 6, h); } })] },
+  { pal: usePal(2), id: 'rocket', name: '火箭', say: '转一转，拼好火箭飞上天！', kind: 'rocket', mode: 'line', rot: 1, theme: 3, flame: [[0, -56, 1]], parts: [
+    mk('trap', 0, -76, 100, 46, K, { a: .62, d: g => box(g, Y, 0, 14, 120, 6) }),
+    sp(-98, [[66, -228], [84, -214], [118, -168], [138, -112], [138, -98]], B, { d: g => disc(g, Y, -4, 34, 11) }), sp(-98, [[-138, -98], [-138, -112], [-118, -168], [-84, -214], [-66, -228]], B, { d: g => disc(g, Y, 4, 34, 11) }),
+    mk('rect', 0, -236, 132, 278, W0, { d: (g, w) => { box(g, R, 0, 131, w, 16); box(g, R, 0, -130, w, 8); for (const y of [-60, 46]) line(g, 'rgba(50,22,48,.16)', 2, -66, y, 66, y); } }),
+    mk('semi', 0, -442, 132, 134, R, { d: g => { g.fillStyle = 'rgba(255,230,200,.18)'; g.beginPath(); g.ellipse(-24, 67, 14, 100, 0, PI, TAU); g.fill(); } }),
+    mk('circle', 0, -290, 92, 92, B, { on: 1, d: (g) => { g.save(); g.beginPath(); g.arc(0, 0, 33, 0, TAU); g.clip(); glass(g, 0, 0, 70, 70, 0); g.restore(); for (let i = 0; i < 8; i++) disc(g, W0, cos(i * PI / 4) * 39.5, sin(i * PI / 4) * 39.5, 2.2); } }),
+    mk('rect', 0, -184, 132, 40, Y, { on: 1, d: (g) => { for (let x = -70; x < 80; x += 32) poly(g, K, x - 14, 20, x + 2, 20, x + 22, -20, x + 6, -20); } })] },
+  { pal: usePal(2), id: 'mixer', name: '水泥搅拌车', say: '搅拌车，咕噜咕噜转！', kind: 'road', mode: 'line', rot: 1, theme: 4, lamp: [224, -108], track: 'flat hill bumps wall seesaw jump', parts: [
+    mk('rect', 0, -66, 440, 24, K, { fix: 1, c: 5 }), mk('rect', -180, -152, 12, 170, K, { fix: 1 }), mk('rect', 36, -100, 12, 60, K, { fix: 1 }),
+    mk('tri', -182, -262, 92, 62, B, { fy: -1, d: g => box(g, W0, 0, 26, 96, 6) }),
+    mk('trap', -102, -192, 172, 136, W0, { r: -82, a: .5, d: (g) => { g.strokeStyle = R; g.lineWidth = 22; for (let i = -2; i < 4; i++) { g.beginPath(); g.moveTo(-100 + i * 58, 80); g.quadraticCurveTo(-60 + i * 50, 0, -10 + i * 46, -80); g.stroke(); } } }),
+    mk('semi', 4, -178, 172, 82, R, { r: 98, d: (g) => { g.strokeStyle = W0; g.lineWidth = 9; g.beginPath(); g.moveTo(-90, 28); g.lineTo(90, 28); g.stroke(); } }),
+    mk('rect', 80, -118, 38, 78, Y, { c: 8, d: g => { box(g, W0, 0, -18, 40, 5); box(g, W0, 0, 18, 40, 5); } }),
+    sp(-68, [[103, -74], [103, -206], [110, -214], [170, -214], [190, -204], [212, -156], [226, -140], [229, -118], [229, -76]], B, { d: (g) => { box(g, W0, 0, 60, 130, 6); headlight(50, 32, 12)(g); seam(-50, -64, -50, 52, 40, 52, 54, 0)(g); grip(-32, 16, 20)(g); } }),
+    sp(-146, [[122, -150], [122, -194], [128, -199], [166, -199], [180, -190], [201, -150]], S, { on: 1, d: pane }),
+    wh(-164, 46, Y), wh(-60, 46, Y), wh(154, 46, Y)] },
+  { pal: usePal(2), id: 'race', name: '方程式赛车', say: '看看影子，赛车怎么拼？', kind: 'road', mode: 'none', theme: 3, fast: 1.18, track: 'flat jump jump hill bumps wall spring', parts: [
+    mk('rtri', -188, -124, 64, 74, B, { f: -1 }),
+    mk('rect', -206, -170, 116, 18, K, { c: 6, d: g => box(g, R, -50, 0, 12, 30) }),
+    mk('circle', -4, -134, 58, 58, Y, { d: g => { g.save(); g.beginPath(); g.roundRect(-2, -10, 40, 19, 8); g.clip(); glass(g, 14, 0, 44, 24, 0); g.restore(); line(g, W0, 5, -26, -14, 14, -26); } }),
+    sp(-86, [[-108, -90], [-96, -116], [-60, -134], [-30, -132], [-14, -116], [30, -112], [66, -98], [76, -88]], B),
+    sp(-37, [[-192, -46], [-192, -76], [-150, -88], [-40, -90], [88, -88], [88, -42]], R, { d: (g, w) => { box(g, W0, 0, 12, w, 5); box(g, 'rgba(50,20,46,.5)', 40, -8, 56, 14, 7); } }),
+    sp(-37, [[88, -44], [88, -88], [130, -84], [200, -64], [254, -44], [256, -40]], R, { d: (g, w) => { box(g, W0, 0, 12, w, 5); } }),
+    mk('rect', 244, -26, 88, 14, K, { c: 5, d: g => box(g, R, 38, 0, 12, 30) }),
+    mk('circle', -60, -64, 46, 46, W0, { on: 1, d: g => { box(g, K, 1, 0, 6, 25, 2); poly(g, K, -2, -12.5, -2, -5, -9, -4); } }),
+    wh(-140, 54, Y), wh(142, 46, Y)] },
+  { pal: usePal(2), id: 'heli', name: '直升机', say: '直升机，螺旋桨装在哪里？', kind: 'fly', mode: 'none', theme: 4, heli: 1, parts: [
+    mk('rect', 0, -34, 8, 60, '#6B6470', { fix: 1 }), mk('rect', 90, -34, 8, 60, '#6B6470', { fix: 1 }),
+    mk('rtri', -206, -184, 80, 84, R, {}),
+    sp(-112, [[-250, -118], [-246, -140], [-200, -146], [-100, -152], [-20, -166], [-8, -118]], R, { d: g => box(g, W0, -60, 6, 12, 60) }),
+    mk('rect', 44, -218, 20, 50, K), mk('rect', 44, -246, 430, 14, K, { c: 7, rotor: 1, d: (g, w) => { box(g, Y, -w / 2 + 14, 0, 26, 20); box(g, Y, w / 2 - 14, 0, 26, 20); } }),
+    sp(-52, [[-84, -84], [-80, -140], [-54, -182], [0, -204], [70, -204], [124, -180], [160, -138], [174, -98], [160, -66], [130, -54]], R, { d: (g, w) => { box(g, W0, 0, 34, w, 8); box(g, Y, 0, 43, w, 4); } }),
+    mk('rect', 0, -120, 60, 88, '#B8402D', { on: 1, c: 12, d: g => { winAt(0, -14, 40, 42, 8)(g); grip(12, 24, 14)(g); } }),
+    sp(-108, [[48, -112], [48, -184], [54, -190], [76, -188], [114, -170], [142, -138], [153, -112]], S, { on: 1, d: (g, w, h) => glass(g, 0, 0, w, h, 0) }),
+    mk('rect', 48, -8, 268, 12, K, { c: 6 }),
+    mk('circle', -238, -130, 78, 78, W0, { tail: 1, on: 1, d: g => { g.fillStyle = 'rgba(80,50,84,.12)'; g.fillRect(-50, -50, 100, 100); for (const a of [0, 1, 2]) { g.save(); g.rotate(a * PI / 3); box(g, K, 0, 0, 70, 8, 4); g.restore(); } disc(g, R, 0, 0, 7); } })] },
+  { pal: usePal(2), id: 'ambul', name: '救护车', say: '滴嘟滴嘟，救护车来帮忙！', kind: 'road', mode: 'none', theme: 3, lamp: [212, -110], siren: [36, -266], track: 'flat hill bumps water jump wall hill', parts: [
+    mk('semi', 36, -258, 66, 26, B, { d: g => { g.fillStyle = 'rgba(190,220,255,.5)'; g.beginPath(); g.ellipse(-8, 8, 14, 13, 0, PI, TAU); g.fill(); } }), mk('rtri', 128, -186, 100, 92, S, { d: g => { glass(g, 0, 0, 110, 100, 0); line(g, W0, 13, -50, -54, 56, 48); } }),
+    mk('rect', -64, -156, 284, 180, W0, { c: [16, 0, 0, 8], d: (g, w) => { box(g, '#CDBDA8', 0, 84, w, 10); seam(34, -78, 34, 78)(g); } }),
+    sp(-66, [[78, -72], [78, -140], [170, -138], [200, -128], [216, -106], [218, -72]], W0, { d: (g, w) => { box(g, '#CDBDA8', 0, 32, w, 10); seam(0, -30, -6, 26)(g); grip(-46, -18, 18)(g); } }),
+    mk('rect', 6, -110, 424, 18, R, { on: 1 }),
+    mk('plus', -122, -188, 76, 76, R, { on: 1 }), mk('rect', 16, -190, 88, 62, S, { on: 1, c: 10, d: pane }),
+    mk('circle', 194, -112, 34, 34, Y, { on: 1, d: headlight(0, 0, 15) }),
+    wh(-122, 46, B), wh(140, 46, B)] },
+  { pal: usePal(3), id: 'crane', name: '大吊车', say: '大吊车力气大，拼一拼！', kind: 'road', mode: 'none', extra: 2, theme: 2, lamp: [234, -104], hook: 1, slow: .92, track: 'flat bumps wall hill seesaw wall spring', parts: [
+    mk('rect', 0, -68, 440, 28, K, { fix: 1, c: 5 }),
+    mk('rect', 40, -250, 380, 34, Y, { r: -28, c: 6, d: (g, w) => { for (let x = -w / 2; x < w / 2; x += 32) line(g, 'rgba(66,30,50,.62)', 3.5, x, 13, x + 16, -13, x + 32, 13); line(g, 'rgba(66,30,50,.62)', 3.5, -w / 2, -13, w / 2, -13); line(g, 'rgba(66,30,50,.62)', 3.5, -w / 2, 13, w / 2, 13); } }),
+    mk('rect', -152, -156, 94, 82, R, { c: 8, d: (g, w) => { for (let i = -1; i < 3; i++) box(g, 'rgba(50,20,46,.5)', 0, i * 14, 60, 5, 2.5); } }),
+    mk('rect', -52, -112, 296, 58, B, { d: (g, w) => { for (let x = -120; x < 130; x += 48) box(g, 'rgba(255,240,214,.16)', x, 0, 34, 36, 4); line(g, Y, 5, -148, -24, 148, -24); } }),
+    mk('quarter', -68, -174, 78, 70, W0, { d: g => { winAt(-15, 8, 32, 34, 5)(g); } }),
+    sp(-79, [[98, -84], [98, -190], [104, -198], [180, -198], [202, -186], [224, -140], [238, -126], [238, -84]], R, { d: g => { headlight(56, 32, 11)(g); seam(-52, -56, -52, 48, 40, 48)(g); grip(-36, 18, 18)(g); } }),
+    sp(-138, [[122, -142], [122, -180], [128, -185], [176, -185], [190, -177], [208, -142]], S, { on: 1, d: pane }),
+    wh(-166, 44, Y), wh(-60, 44, Y), wh(162, 44, Y)] },
+  { pal: usePal(3), id: 'dd', name: '双层巴士', say: '双层巴士，高高的，真神气！', kind: 'road', mode: 'none', rot: 1, theme: 1, lamp: [206, -84], track: 'flat hill bumps jump water wall seesaw hill', parts: [
+    mk('rect', 0, -300, 400, 20, '#E4D5BE', { c: [10, 10, 0, 0] }),
+    mk('rect', 0, -232, 420, 116, R, { c: [10, 22, 0, 0], d: (g, w) => box(g, Y, 0, 54, w, 7) }), mk('rect', 0, -112, 420, 124, R, { c: [0, 0, 14, 14], d: (g, w) => { box(g, W0, 0, 46, w, 7); } }),
+    mk('rect', 60, -246, 270, 58, S, { on: 1, c: [8, 16, 8, 8], d: winRow(3) }), mk('rect', -146, -246, 92, 58, B, { on: 1, c: 8, d: g => { disc(g, W0, 0, 0, 20); pie(g, Y, 0, 0, 20, 0, PI); } }),
+    mk('rect', 84, -132, 218, 58, S, { on: 1, c: 8, d: winRow(2) }), mk('rect', -168, -112, 58, 106, W0, { on: 1, c: 6, d: g => { winAt(0, -8, 38, 66, 5)(g); } }),
+    mk('tri', -76, -134, 62, 58, Y, { on: 1 }), mk('circle', 188, -82, 30, 30, Y, { on: 1, d: headlight(0, 0, 13) }),
+    wh(-88, 46, Y), wh(120, 46, Y)] },
+  { pal: usePal(3), id: 'dump', name: '翻斗车', say: '翻斗车，装满大石头！', kind: 'road', mode: 'none', rot: 1, extra: 1, theme: 4, lamp: [208, -138], fx: [['smoke', 84, -300]], slow: .95, track: 'flat bumps hill wall jump seesaw wall', parts: [
+    mk('rect', 0, -96, 400, 32, K, { fix: 1, c: 6 }),
+    mk('circle', -96, -270, 96, 96, TAN), mk('tri', -18, -272, 104, 90, B), mk('semi', -170, -258, 84, 56, P),
+    mk('rect', 84, -238, 18, 116, K, { c: 6, d: g => box(g, W0, 0, -44, 20, 7) }),
+    mk('rtri', 32, -182, 96, 124, Y, { fy: -1, d: g => box(g, mix(Y, PLUM, .35), -28, -56, 90, 10) }),
+    mk('rect', -118, -182, 208, 124, Y, { c: [6, 0, 0, 26], d: (g, w) => { box(g, mix(Y, PLUM, .35), 0, -56, w, 10); for (const x of [-70, -20, 30, 80]) box(g, 'rgba(110,56,40,.24)', x, 10, 9, 90, 4); } }),
+    sp(-109, [[100, -114], [100, -240], [106, -247], [176, -247], [196, -236], [212, -190], [216, -160], [216, -114]], R, { d: g => { headlight(42, 42, 11)(g); box(g, W0, 0, 62, 120, 6); seam(-44, -56, -44, 54)(g); } }),
+    sp(-188, [[124, -192], [124, -230], [130, -234], [172, -234], [184, -226], [196, -192]], S, { on: 1, d: pane }),
+    wh(-120, 64, Y), wh(130, 64, Y)] },
+  { pal: usePal(3), id: 'shuttle', name: '航天飞机', say: '航天飞机，我们去太空！', kind: 'rocket', mode: 'none', rot: 1, theme: 3, flame: [[-102, -54, .8], [102, -54, .8], [0, -34, .8]], parts: [
+    mk('rect', 0, -290, 116, 320, Y, { d: (g, w) => { for (const y of [-120, -60]) line(g, 'rgba(90,40,30,.3)', 3, -58, y, 58, y); } }), mk('semi', 0, -480, 116, 60, Y),
+    mk('rect', -102, -216, 58, 288, W0, { d: (g, w) => { box(g, R, 0, -90, w, 10); box(g, K, 0, 104, w, 8); } }), mk('tri', -102, -395, 58, 70, R),
+    mk('rect', 102, -216, 58, 288, W0, { d: (g, w) => { box(g, R, 0, -90, w, 10); box(g, K, 0, 104, w, 8); } }), mk('tri', 102, -395, 58, 70, R),
+    mk('trap', 0, -54, 84, 40, K, { a: .6 }),
+    sp(-66, [[43, -226], [56, -214], [82, -150], [124, -96], [126, -68]], B), sp(-66, [[-126, -68], [-124, -96], [-82, -150], [-56, -214], [-43, -226]], B),
+    mk('rect', 0, -196, 90, 244, W0, { d: (g, w) => { box(g, K, 0, 112, w, 20); box(g, 'rgba(50,22,48,.14)', 0, 20, 34, 130, 8); } }), mk('semi', 0, -352, 90, 68, W0),
+    mk('rect', 0, -326, 74, 34, K, { on: 1, c: 14, d: pane })] },
+  { pal: usePal(3), id: 'big', name: '超级大火车', say: '最长最长的大火车，你一定行！', kind: 'rail', mode: 'none', rot: 1, extra: 1, theme: 0, lamp: [336, -136], fx: [['smoke', 268, -248]], wagons: 2, track: 'flat hill tunnel wall dots hill wall tunnel', parts: [
+    mk('rect', 180, -66, 300, 18, K, { fix: 1 }), mk('rect', -180, -66, 330, 18, K, { fix: 1 }), mk('rect', 14, -62, 60, 8, K, { fix: 1 }), mk('rect', 90, -262, 146, 16, K, { fix: 1, c: 8 }),
+    mk('circle', -250, -188, 96, 96, B), mk('tri', -164, -184, 84, 80, R), mk('semi', -78, -176, 82, 60, P),
+    mk('rect', -180, -112, 316, 84, Y, { c: 6, d: (g, w) => { box(g, mix(Y, PLUM, .35), 0, -36, w, 8); for (const x of [-100, 0, 100]) { disc(g, W0, x, 6, 20); pie(g, B, x, 6, 20, 0, PI); } } }),
+    mk('rtri', 366, -40, 52, 60, Y, { d: (g) => { for (let i = -2; i < 3; i++) line(g, 'rgba(60,28,58,.55)', 4, i * 13 - 6, 40, i * 13 - 30, -40); } }), mk('trap', 268, -208, 56, 72, K, { fy: -1, a: .6, d: g => box(g, Y, 0, 30, 80, 7) }), mk('semi', 200, -192, 64, 36, Y),
+    mk('rect', 226, -126, 224, 98, B, { c: [0, 22, 22, 0], d: (g, w, h) => { for (const x of [-60, 10]) box(g, Y, x, 0, 6, h); headlight(96, -12, 12)(g); line(g, 'rgba(255,238,210,.3)', 3, -110, 24, 88, 24); } }),
+    mk('rect', 90, -166, 112, 178, R, { d: g => { winAt(8, -36, 68, 58, 10)(g); box(g, Y, 0, 18, 120, 5); box(g, Y, 0, 70, 120, 5); } }),
+    tw(-270, 42, R), tw(-96, 42, R), tw(94, 48, Y), tw(222, 48, Y), tw(318, 34, Y)] },
+]; usePal(0);
+const SHAPE_SAY = { rect: '长方形', circle: '圆形', semi: '半圆形', tri: '三角形', rtri: '三角形', quarter: '扇形', trap: '梯形', para: '斜斜的四边形', plus: '十字形', sp: '弯弯的这一块' };
+
+// ───────────────────────── 发明工坊的零件 ─────────────────────────
+// 轮子轮廓（半径 1 左右的点），物理和画面共用同一份轮廓，所以看到的就是跑出来的
+const ring = (n, f) => Array.from({ length: n }, (_, i) => { const a = i / n * TAU; return f(a, i); });
+const polyPts = (n, per, rad, a0) => ring(n, (_, i) => i).flatMap(i => Array.from({ length: per }, (_, j) => { const a = a0 + i / n * TAU, b = a0 + (i + 1) / n * TAU, t = j / per; return [lerp(cos(a), cos(b), t) * rad, lerp(sin(a), sin(b), t) * rad]; }));
+const WHEELS = {
+  big: { R: 62, r: 1, round: 1, col: R, say: '大圆轮，跑得快！', pts: ring(28, a => [cos(a), sin(a)]) },
+  small: { R: 32, r: 1, round: 1, col: Y, say: '小圆轮', pts: ring(28, a => [cos(a), sin(a)]) },
+  square: { R: 54, r: .9, col: B, faces: 4, say: '方轮子，咯噔咯噔！', pts: polyPts(4, 8, 1.16, PI / 4) },
+  tri: { R: 54, r: .82, col: Y, faces: 3, say: '三角轮子，跳跳跳！', pts: polyPts(3, 10, 1.26, PI / 2) },
+  flower: { R: 54, r: .92, col: P, faces: 6, soft: 1, say: '花朵轮子，真好看！', pts: ring(48, a => { const q = .8 + .24 * abs(cos(a * 3)); return [cos(a) * q, sin(a) * q]; }) },
+  egg: { R: 54, r: .95, col: W0, faces: 2, soft: 1, say: '鸡蛋轮子，摇呀摇！', pts: ring(36, a => [cos(a) * 1.2, sin(a) * .76]) },
+  star: { R: 56, r: .9, col: R, faces: 5, say: '星星轮子，亮闪闪！', pts: polyPts(5, 1, 1.16, -PI / 2).flatMap(([x, y], i) => { const a = -PI / 2 + (i + .5) / 5 * TAU, b = -PI / 2 + (i + 1) / 5 * TAU, q = .68; const mid = [cos(a) * q, sin(a) * q], nx = [cos(b) * 1.16, sin(b) * 1.16]; const seg = []; for (let t = 0; t < 1; t += .25) seg.push([lerp(x, mid[0], t), lerp(y, mid[1], t)]); for (let t = 0; t < 1; t += .25) seg.push([lerp(mid[0], nx[0], t), lerp(mid[1], nx[1], t)]); return seg; }) },
+};
+function wheelPart(t, x, y, col) {
+  const w = WHEELS[t]; if (w.round) return mk('circle', x, y, w.R * 2, w.R * 2, K, { wh: 1, wt: t, R: w.R, d: wheelD(col || w.col) });
+  return mk('wheel', x, y, w.R * 2.2, w.R * 2.2, K, { wh: 1, wt: t, R: w.R, d: (g) => {
+    const r = w.R, c = col || w.col, s = t === 'star' ? .74 : .8; g.fillStyle = c; g.beginPath(); for (const [a, b] of w.pts) g.lineTo(a * r * s, b * r * s); g.closePath(); g.fill();
+    disc(g, W0, 0, 0, r * .36); pie(g, K, 0, 0, r * .36, 0, PI / 2); pie(g, K, 0, 0, r * .36, PI, PI * 1.5); disc(g, W0, 0, 0, r * .1);
+  } });
+}
+// 车身：M 是主色
+const BODIES = {
+  bug: { parts: M => [{ ...V[0].parts[0], col: M, m: 1, y: V[0].parts[0].y }] },
+  house: { parts: M => [mk('rect', -90, -286, 32, 70, K), mk('rect', -90, -322, 44, 12, W0, { c: 4 }), mk('tri', 0, -270, 360, 110, M === R ? B : R, { d: g => { for (let y = -20; y < 60; y += 22) line(g, 'rgba(255,238,210,.16)', 3, -180, y, 180, y); } }), mk('rect', 0, -132, 300, 168, M, { m: 1, c: [0, 0, 10, 10], d: g => { winAt(70, -20, 82, 68, 8)(g); box(g, W0, 70, -20, 5, 68); box(g, W0, 70, -20, 82, 5); box(g, 'rgba(50,22,48,.3)', -74, 30, 72, 112, [36, 36, 0, 0]); box(g, W0, -74, 32, 62, 106, [31, 31, 0, 0]); winAt(-74, 6, 32, 32, 16)(g); grip(-56, 46, 10)(g); } })] },
+  cheese: { parts: M => [sp(-46, [[-196, -54], [-196, -226], [-188, -236], [-120, -204], [186, -66], [194, -54]], M, { m: 1, d: g => { for (const [x, y, r] of [[-140, -26, 24], [-84, 38, 30], [-16, 62, 15], [-160, 60, 13], [84, 66, 16], [-20, 4, 12]]) { disc(g, 'rgba(90,34,40,.34)', x, y, r); g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.clip(); disc(g, 'rgba(255,238,200,.34)', x + 4, y + 7, r); g.restore(); } } })] },
+  burger: { parts: M => [mk('rect', 0, -78, 330, 56, M, { m: 1, c: [8, 8, 30, 30] }), mk('rect', 0, -122, 350, 38, '#5E3B3A', { c: 19 }), sp(-128, [[-184, -150], [-150, -158], [-100, -152], [-50, -160], [0, -152], [50, -160], [100, -152], [150, -158], [184, -150], [170, -136]], '#7E9A6A'), mk('rect', 0, -158, 356, 16, Y, { c: 4 }), mk('semi', 0, -218, 340, 112, M, { m: 1, d: g => { for (const [x, y] of [[-90, 0], [-40, -30], [16, -8], [-116, 34], [-30, 22], [116, 30], [70, 4]]) { g.save(); g.translate(x, y); g.rotate(x); box(g, 'rgba(70,30,40,.25)', 1, 2, 16, 8, 4); box(g, W0, 0, 0, 16, 8, 4); g.restore(); } } })] },
+  duck: { parts: M => [sp(-54, [[-216, -196], [-196, -186], [-160, -160], [-90, -176], [0, -182], [80, -186], [132, -170], [146, -130], [130, -88], [96, -62]], M, { m: 1, d: g => { g.fillStyle = 'rgba(70,30,60,.16)'; g.beginPath(); g.moveTo(-70, 0); g.bezierCurveTo(-60, 60, 60, 60, 90, -10); g.quadraticCurveTo(20, 14, -70, 0); g.fill(); } }), mk('circle', 96, -236, 128, 128, M, { m: 1, d: g => { disc(g, K, 23, -12, 6); disc(g, W0, 25, -14, 1.9); } }), sp(-206, [[150, -238], [166, -246], [200, -228], [222, -218], [204, -208]], R, {})] },
+  tub: { parts: M => [mk('circle', -110, -204, 60, 60, W0), mk('circle', -64, -214, 76, 76, '#DCE6E2'), mk('circle', -6, -206, 56, 56, W0), mk('rect', 146, -236, 12, 110, '#8E8790'), mk('rect', 124, -288, 58, 12, '#8E8790', { c: 6 }), mk('rect', 98, -274, 40, 20, '#8E8790', { c: [10, 10, 0, 0] }), mk('semi', 0, -118, 344, 130, M, { m: 1, fy: -1 }), mk('rect', 0, -186, 380, 20, W0, { c: 10 })] },
+  jet: { parts: M => [sp(-186, [[-190, -190], [-196, -258], [-160, -258], [-90, -190]], M === R ? B : R), sp(-84, [[-184, -120], [-170, -168], [-110, -190], [40, -192], [130, -180], [190, -152], [218, -124], [221, -104]], M, { m: 1, d: (g, w) => box(g, W0, 0, 16, w, 9) }), sp(-146, [[44, -150], [50, -188], [70, -198], [116, -188], [160, -158], [166, -148]], S, { d: (g, w, h) => glass(g, 0, 0, w, h, 0) }), mk('trap', -194, -132, 74, 36, K, { r: -90 }), mk('para', -40, -98, 170, 40, Y, { a: 70 })] },
+  choo: { fx: [['smoke', 120, -262]], parts: M => [mk('trap', 120, -222, 60, 72, K, { fy: -1, d: g => box(g, Y, 0, 30, 80, 7) }), mk('semi', 40, -200, 70, 40, Y), mk('rect', 60, -130, 230, 104, M, { m: 1, c: [0, 26, 26, 0], d: (g, w, h) => { for (const x of [-60, 20]) box(g, W0, x, 0, 6, h); headlight(96, -12, 13)(g); } }), mk('rect', -104, -164, 130, 174, M === R ? B : R, { d: g => { winAt(10, -34, 74, 60, 10)(g); box(g, Y, 0, 20, 130, 5); } }), mk('rect', -104, -258, 164, 16, K, { c: 8 })] },
+};
+// 装饰，画在 0,0 附近约 80 单位大；t 动画秒，on 正在踩油门。静态部分走精灵，只有会动的每帧画
+const dspr = (g, id, q, w, h, f) => { const k = (dspr.c ||= {})[id] ||= sprite(w, h, 2, g => { f(g); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, -w * .2, -h / 2, w * .2, h / 2, 'rgba(255,226,180,.3)', 'rgba(255,226,180,0)', 'rgba(70,30,66,.3)'); g.fillRect(-w, -h, w * 2, h * 2); g.globalAlpha = .4; g.drawImage(stip, -w / 2, -h / 2, w, h); }); blit(g, k); };
+const DECOS = {
+  boost: { dx: -190, dy: -120, say: '火箭推进器，冲呀！', draw(g, t, on) { if (on) { const f = 1 + .2 * sin(t * 40); for (const [c, w, l] of [['#E9773F', 19, 66], ['#F6C35B', 12, 42], ['#FFF3D6', 6, 22]]) { g.fillStyle = c; g.beginPath(); g.moveTo(-30, -w); g.quadraticCurveTo(-30 - l * f * .5, -w * .9, -30 - l * f, 0); g.quadraticCurveTo(-30 - l * f * .5, w * .9, -30, w); g.fill(); } } dspr(g, 'boost', 1, 120, 70, g => { poly(g, K, -16, -12, -34, -21, -34, 21, -16, 12); box(g, W0, 8, 0, 54, 34); box(g, R, -8, 0, 7, 34); g.fillStyle = R; g.beginPath(); g.moveTo(34, -17); g.quadraticCurveTo(56, -10, 58, 0); g.quadraticCurveTo(56, 10, 34, 17); g.fill(); }); } },
+  prop: { dx: 20, dy: -262, say: '竹蜻蜓，飘呀飘！', draw(g, t, on) { dspr(g, 'prop', 1, 60, 100, g => { box(g, K, 0, 14, 6, 44); dome(g, R, 0, 44, 18, 14); }); const q = cos(t * (on ? 26 : 5)); g.save(); g.scale(q || .01, 1); box(g, Y, 0, -8, 124, 11, 5.5); g.restore(); disc(g, K, 0, -8, 6); } },
+  balloon: { dx: -40, dy: -300, say: '气球，轻飘飘的！', draw(g, t) { const s = sin(t * 2) * 5; g.strokeStyle = 'rgba(75,50,71,.6)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 46); g.quadraticCurveTo(-s, 24, s, 4); g.stroke(); g.save(); g.translate(s, -28); dspr(g, 'balloon', 1, 80, 90, balloonShape(R)); g.restore(); } },
+  flag: { dx: -120, dy: -260, say: '小旗子，哗啦啦！', draw(g, t, on) { box(g, '#6B6470', -26, 6, 5, 96, 2); const w = sin(t * (on ? 16 : 5)) * 7; g.fillStyle = B; g.beginPath(); g.moveTo(-23, -40); g.quadraticCurveTo(6, -40 + w, 38, -20 - w); g.quadraticCurveTo(6, 2 + w, -23, 2); g.fill(); g.fillStyle = 'rgba(255,240,210,.14)'; g.beginPath(); g.moveTo(-23, -40); g.quadraticCurveTo(6, -40 + w, 38, -20 - w); g.lineTo(-23, -18); g.fill(); disc(g, Y, -8, -19, 8); } },
+  siren: { dx: 40, dy: -250, say: '警灯，亮起来！', draw(g, t) { const a = (sin(t * 9) + 1) / 2; dspr(g, 'siren', 1, 80, 60, g => { dome(g, B, 0, 16, 24, 30); box(g, K, 0, 22, 62, 12, 5); }); g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = .2 + a * .6; g.fillStyle = rad(g, 0, 4, 2, 64, 'rgba(150,200,255,.9)', 'rgba(90,150,240,.2)', 'rgba(80,140,240,0)'); g.fillRect(-64, -60, 128, 128); g.restore(); } },
+  horn: { dx: 150, dy: -200, say: '大喇叭，叭叭！', draw(g, t, on) { const s = on ? 1 + sin(t * 20) * .06 : 1; g.scale(s, s); dspr(g, 'horn', 1, 110, 84, g => { disc(g, K, -36, 0, 12); box(g, Y, -14, 0, 40, 10); g.fillStyle = Y; g.beginPath(); g.moveTo(0, -5); g.quadraticCurveTo(26, -8, 40, -32); g.lineTo(40, 32); g.quadraticCurveTo(26, 8, 0, 5); g.fill(); g.fillStyle = '#8F5434'; g.beginPath(); g.ellipse(40, 0, 7, 32, 0, 0, TAU); g.fill(); }); } },
+  crown: { dx: 30, dy: -260, say: '戴上小皇冠！', draw(g) { dspr(g, 'crown', 1, 110, 90, g => { poly(g, Y, -38, 26, -44, -18, -20, 4, 0, -30, 20, 4, 44, -18, 38, 26); for (const [x, y] of [[-44, -20], [0, -33], [44, -20]]) disc(g, W0, x, y, 5.5); disc(g, R, 0, 12, 6); disc(g, B, -20, 14, 4.5); disc(g, B, 20, 14, 4.5); }); } },
+  wing: { dx: -20, dy: -130, say: '翅膀，飞呀飞！', draw(g, t, on) { g.rotate(on ? sin(t * 14) * .2 : sin(t * 2) * .05); dspr(g, 'wing', 1, 130, 90, g => { for (let i = 0; i < 3; i++) { g.fillStyle = [W0, '#E6D8C4', '#D2C0B0'][i]; g.beginPath(); g.moveTo(46, -14 + i * 9); g.quadraticCurveTo(-10 + i * 8, -34 + i * 18, -58 + i * 16, -26 + i * 22); g.quadraticCurveTo(-34 + i * 12, 4 + i * 18, 46, 6 + i * 6); g.fill(); } }); } },
+  stack: { dx: -90, dy: -250, say: '烟囱，噗噗噗！', smoke: 1, draw(g) { dspr(g, 'stack', 1, 70, 100, g => { box(g, K, 0, 4, 28, 72); box(g, R, 0, -10, 28, 8); box(g, Y, 0, -34, 40, 10, 4); }); } },
+  beam: { dx: 120, dy: -250, say: '探照灯，好亮呀！', draw(g, t, on) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = on ? .8 : .5; g.fillStyle = lin(g, 10, 0, 230, 0, 'rgba(255,220,140,.6)', 'rgba(255,220,140,0)'); g.beginPath(); g.moveTo(12, -14); g.lineTo(230, -62); g.lineTo(230, 70); g.lineTo(12, 14); g.fill(); g.restore(); dspr(g, 'beam', 1, 80, 80, g => { box(g, K, -8, 26, 8, 26); g.fillStyle = B; g.beginPath(); g.arc(-4, 0, 24, PI / 2, PI * 1.5); g.lineTo(12, -24); g.lineTo(12, 24); g.fill(); g.fillStyle = '#FFE9B4'; g.beginPath(); g.ellipse(12, 0, 8, 24, 0, 0, TAU); g.fill(); }); } },
+};
+const balloonShape = c => g => { g.fillStyle = c; g.beginPath(); g.moveTo(0, 34); g.bezierCurveTo(-14, 26, -31, 10, -31, -8); g.bezierCurveTo(-31, -28, -16, -38, 0, -38); g.bezierCurveTo(16, -38, 31, -28, 31, -8); g.bezierCurveTo(31, 10, 14, 26, 0, 34); g.fill(); poly(g, c, 0, 32, -6, 41, 6, 41); g.save(); g.translate(-13, -18); g.rotate(.5); g.fillStyle = 'rgba(255,244,220,.5)'; g.beginPath(); g.ellipse(0, 0, 6, 11, 0, 0, TAU); g.fill(); g.restore(); };
+const PAINTS = [R, Y, B, W0, P, '#7E9A6A', K, 'stripe', 'dot'];
+const defaultCar = () => ({ body: 'bug', col: Y, pat: '', w: ['square', 'square'], deco: [] });
+function carFrom(cfg) {
+  const b = BODIES[cfg.body] || BODIES.bug, parts = b.parts(cfg.col);
+  if (cfg.pat) for (const p of parts) if (p.m) p.pat = cfg.pat;
+  const hx = [-104, 104];
+  cfg.w.forEach((t, i) => t && parts.push(wheelPart(t, hx[i], -52, cfg.wc?.[i])));
+  return finish({ id: 'mine', kind: 'road', fx: b.fx, parts, deco: (cfg.deco || []).filter(d => DECOS[d.t]), keepY: 1 });
+}
+
+// 算包围盒，把最低点挪到 0
+function partBox(p) { const a = p.r * PI / 180, c = abs(cos(a)), s = abs(sin(a)); return [(p.w * c + p.h * s) / 2, (p.w * s + p.h * c) / 2]; }
+function finish(v) {
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const p of v.parts) { const [a, b] = partBox(p); p.bw = a * 2; p.bh = b * 2; x0 = min(x0, p.x - a); x1 = max(x1, p.x + a); y0 = min(y0, p.y - b); y1 = max(y1, p.y + b); p.key = [p.k, p.w, p.h, p.r, p.f, p.fy, p.col, p.wh ? 1 : 0].join(); }
+  if (!v.keepY && abs(y1) > 1) { for (const p of v.parts) p.y -= y1; for (const f of v.fx || []) f[2] -= y1; for (const f of v.flame || []) f[1] -= y1; y0 -= y1; y1 = 0; }
+  v.x0 = x0; v.x1 = x1; v.y0 = y0; v.bw = x1 - x0; v.bh = -y0; v.cx = (x0 + x1) / 2;
+  if (v.pal) for (const p of v.parts) p.pal = v.pal;
+  v.wheels = v.parts.filter(p => p.wh); if (v.lamp && abs(y1) > 1) v.lamp[1] -= y1;
+  if (v.kind === 'road' && !v.hw) for (const p of v.parts) if (!p.wh && !p.on && !p.fix && !p.r && p.fy > 0 && p.k !== 'circle') p.arch = v.wheels.filter(w => !w.wt || WHEELS[w.wt].round).filter(w => abs(w.x - p.x) < p.w / 2 + w.w / 2 && w.y + w.w / 2 > p.y - p.h / 2).map(w => [w.x - p.x, w.y - p.y, w.w / 2]); return v;
+}
+V.forEach(finish);
+
+// ───────────────────────── 整车绘制（带离屏缓存） ─────────────────────────
+const DPR = () => min(window.devicePixelRatio || 1, 2);
+const Q = q => Math.ceil(q * 8) / 8;
+function sprite(bw, bh, q, draw) { // bw/bh 单位尺寸，q 每单位像素
+  const c = cvsOf(bw * q, bh * q), g = c.getContext('2d'); g.scale(q, q); g.translate(bw / 2, bh / 2); draw(g); c.bw = bw; c.bh = bh; return c;
+}
+const blit = (g, s, x = 0, y = 0) => g.drawImage(s, x - s.bw / 2, y - s.bh / 2, s.bw, s.bh);
+const isLive = p => p.wh || p.rotor || p.tail;
+const place = (g, p) => { g.translate(p.x, p.y); g.rotate(p.r * PI / 180); };
+// 只画影子：把图形放到画布外，靠 shadowOffset 把影子投回来
+function onlyShadow(g, q, blur, col, dx, dy, draw) { g.save(); const far = 6000; g.shadowColor = col; g.shadowBlur = blur * q; g.shadowOffsetX = far * q + dx * q; g.shadowOffsetY = dy * q; g.translate(-far, 0); draw(g); g.restore(); }
+function chassis(v, q) {
+  q = Q(q); if (v._c && v._q === q) return v._c; v._q = q;
+  return v._c = sprite(v.bw + 24, v.bh + 60, q, g => {
+    g.translate(-v.cx, v.bh / 2);
+    for (const p of v.parts) if (!isLive(p)) { // 每层零件在下面一层上落一点影子，像叠起来的卡纸
+      g.globalCompositeOperation = 'source-atop'; onlyShadow(g, q, 9, 'rgba(58,24,56,.5)', 4, 6, g => { place(g, p); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = '#000'; g.fill(); });
+      g.globalCompositeOperation = 'source-over'; g.save(); place(g, p); drawPart(g, p); g.restore();
+    }
+    g.globalCompositeOperation = 'source-atop'; for (const w of v.wheels) onlyShadow(g, q, 8, 'rgba(40,16,42,.55)', 3, 4, g => disc(g, '#000', w.x, w.y, w.w * .46)); g.globalCompositeOperation = 'source-over';
+  });
+}
+function partSprite(p, q) { q = Q(q); if (p._s && p._q === q) return p._s; p._q = q; const m = p.k === 'wheel' ? 1.25 : 1; return p._s = sprite(p.w * m + 6, p.h * m + 6, q, g => drawPart(g, p)); }
+function partShadow(p, q) { q = Q(q / 2); if (p._sh && p._shq === q) return p._sh; p._shq = q; return p._sh = sprite(p.w * 1.1 + 60, p.h * 1.1 + 60, q, g => onlyShadow(g, q, 14, al(PLUM, 1), 0, 0, g => { if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = '#000'; g.fill(); })); }
+const tyreLight = {}; // 圆轮不跟着转的光
+function wheelLight(g, r) {
+  const s = tyreLight.s ||= sprite(204, 204, 1.6, g => {
+    g.beginPath(); g.arc(0, 0, 100, 0, TAU); g.clip(); g.fillStyle = lin(g, -60, -90, 60, 90, 'rgba(70,34,66,0)', 'rgba(70,34,66,.04)', 'rgba(56,22,56,.46)'); g.fillRect(-100, -100, 200, 200); shade(g, 200, 200, .4, .3);
+    g.fillStyle = lin(g, -60, -90, 10, 20, 'rgba(255,226,180,.34)', 'rgba(255,226,180,0)'); g.fillRect(-100, -100, 200, 200); g.strokeStyle = 'rgba(255,240,215,.4)'; g.lineWidth = 2.5; g.beginPath(); g.arc(0, 0, 97, PI * .95, PI * 1.6); g.stroke(); g.strokeStyle = 'rgba(30,12,34,.3)'; g.lineWidth = 3; g.beginPath(); g.arc(1.5, 2, 76, PI * 1.02, PI * 1.55); g.stroke();
+  });
+  const k = r / 100 * 102; g.drawImage(s, -k, -k, k * 2, k * 2);
+}
+// 画一个零件的精灵；round 轮子补上静止的光
+function spr(g, p, q, a = 0) { g.save(); g.rotate(a); blit(g, partSprite(p, q)); g.restore(); if (p.wh && p.k === 'circle') wheelLight(g, p.w / 2); }
+// 整车剪影（影子用）
+function silh(v, col = PLUM, q = .5) { if (v._sil && v._silc === col) return v._sil; v._silc = col; return v._sil = sprite(v.bw + 24, v.bh + 60, q, g => { g.translate(-v.cx, v.bh / 2); for (const p of v.parts) { g.save(); place(g, p); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = col; g.fill(); g.restore(); } }); }
+// 长影子：剪影沿光的方向拖出去再淡掉。返回单位坐标精灵，原点同 silh
+function longShadow(v, len = .42, col = PLUM, only) {
+  const L = len * v.bh + 40, bw = v.bw + 24 + L * 2.4, bh = v.bh + 60 + L * 2; const one = sprite(bw, bh, .5, g => { g.translate(-v.cx, v.bh / 2); const lay = sprite(bw, bh, .5, g => { g.translate(-v.cx, v.bh / 2); for (const p of v.parts) if (!only || only(p)) { g.save(); place(g, p); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = col; g.fill(); g.restore(); } }); g.translate(v.cx, -v.bh / 2); for (let i = L; i >= 0; i -= 2) { g.globalAlpha = 1; blit(g, lay, i, i * .8); } g.globalCompositeOperation = 'destination-in'; g.fillStyle = lin(g, -v.bw * .2, -v.bh * .3, v.bw * .2 + L, v.bh * .3 + L * .8, 'rgba(0,0,0,1)', 'rgba(0,0,0,.8)', 'rgba(0,0,0,.16)'); g.fillRect(-bw, -bh, bw * 2, bh * 2); });
+  return one;
+}
+// st：{q 像素比例, t, gas, wheels:[{e,phi}]}
+function drawCar(g, v, st = {}) {
+  const q = st.q || 1, t = st.t || 0, c = chassis(v, q);
+  if (v.flame && st.gas) for (const [x, y, s] of v.flame) { const f = s * (1 + .14 * sin(t * 47 + x)); g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = rad(g, x, y + 40 * f, 2, 110 * f, 'rgba(255,190,110,.55)', 'rgba(255,120,60,.12)', 'rgba(255,90,40,0)'); g.fillRect(x - 120, y - 80, 240, 300); g.restore(); const fl = (c, w, h) => { g.fillStyle = c; g.beginPath(); g.moveTo(x - w * s, y - 6); g.quadraticCurveTo(x - w * s * .9, y + h * f * .5, x, y + h * f); g.quadraticCurveTo(x + w * s * .9, y + h * f * .5, x + w * s, y - 6); g.fill(); }; fl('#E9773F', 32, 150); fl('#F6C35B', 21, 100); fl('#FFF3D6', 11, 54); }
+  blit(g, c, v.cx, -v.bh / 2);
+  for (const p of v.parts) if (p.rotor || p.tail) { g.save(); g.translate(p.x, p.y); if (p.rotor) { if (st.spin) { g.globalAlpha = .2; box(g, K, 0, 0, p.w, 13, 6); g.globalAlpha = .9; } g.scale(st.spin ? cos(t * 24) || .01 : 1, 1); } else g.rotate(st.spin ? t * 18 : 0); blit(g, partSprite(p, q)); g.restore(); }
+  if (v.hook) { g.save(); g.translate(206, -338); g.rotate(st.sway || 0); line(g, '#5B5561', 3, 0, 0, 0, 70); disc(g, R, 0, 70, 9); g.strokeStyle = '#4A4552'; g.lineWidth = 7; g.beginPath(); g.arc(0, 88, 12, -PI / 2, PI * .8); g.stroke(); g.restore(); }
+  v.wheels.forEach((p, i) => { const w = st.wheels?.[i]; g.save(); g.translate(p.x, p.y + (w ? w.e : 0)); spr(g, p, q, w ? w.phi : 0); g.restore(); });
+  if (v.siren && st.live) { const a = (sin(t * 9) + 1) / 2, [x, y] = v.siren; g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = .25 + a * .5; g.fillStyle = rad(g, x, y, 2, 90, 'rgba(150,200,255,.9)', 'rgba(90,150,240,.25)', 'rgba(80,140,240,0)'); g.fillRect(x - 90, y - 90, 180, 180); g.restore(); }
+  if (st.beam && v.lamp) { const [x, y] = v.lamp; g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = st.beam; g.fillStyle = lin(g, x, 0, x + 420, 0, 'rgba(255,226,160,.55)', 'rgba(255,226,160,0)'); g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x + 420, y - 70); g.lineTo(x + 420, y + 100); g.lineTo(x, y + 8); g.fill(); g.restore(); }
+  for (const d of v.deco || []) { g.save(); g.translate(d.x, d.y); const D = DECOS[d.t]; if (!d._s || d._sq !== Q(q)) { } D.draw(g, t + d.x, st.gas); g.restore(); }
+}
+
+// ───────────────────────── 全局状态、声音 ─────────────────────────
+const cvs = document.getElementById('c'); let g, W = 0, H = 0, T = 0, scene = null, sceneName = '', wipe = null;
+const save = Kit.store.get('factory.save') || {}; save.stars ||= {}; save.cars ||= [];
+const persist = () => Kit.store.set('factory.save', save);
+let lastSay = '', lastSayT = -99, duck = 0;
+function say(s, force) { if (!force && s === lastSay && T - lastSayT < 9) return; lastSay = s; lastSayT = T; duck = T + .5 + s.length * .22; Kit.say(s); }
+
+const BPM = 106, SPB = 60 / BPM; let beat = 0, nextStep = 0, stepT = 0, music = null, mood = 'factory';
+const mf = n => 440 * 2 ** ((n - 69) / 12);
+function mnote(n, delay, d, v, type = 'triangle') {
+  const c = Kit.ctx; if (!c || c.state !== 'running') return;
+  if (!music) { music = c.createGain(); music.gain.value = .5; music.connect(Kit.out); }
+  const s = c.currentTime + max(0, delay), o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.value = mf(n);
+  a.gain.setValueAtTime(.0001, s); a.gain.exponentialRampToValueAtTime(v, s + .008); a.gain.exponentialRampToValueAtTime(.0001, s + d);
+  o.connect(a).connect(music); o.start(s); o.stop(s + d + .03);
+}
+const CH = [[48, 64, 67, 72], [45, 64, 69, 72], [41, 65, 69, 72], [43, 62, 67, 71]];
+const MEL = '72..76.79.76.72.. 69..72.76.72.69.. 77.76.72.69.72... 74.71.67.71.74... 79..76.72.76.79.. 76..72.69.72.76.. 81.79.77.72.77... 79.77.74.71.72...'.split(' ').map(s => { const o = []; for (let i = 0; i < s.length;) { if (s[i] === '.') { i++; if (o._j) { o._j = 0; continue; } o.push(0); } else { o.push(+s.slice(i, i + 2)); i += 2; } } while (o.length < 16) o.push(0); return o; });
+function musicStep(i, dl) {
+  const bar = floor(i / 16) % 8, s = i % 16, c = CH[bar % 4], run = mood === 'drive';
+  if (s === 0 || s === 6 || s === 8 || (run && s === 14)) mnote(c[0] - (s === 6 ? -7 : 0), dl, .32, .2, 'sine');
+  if (s % 4 === 2) mnote(c[1 + (s >> 2) % 3], dl, .14, .055);
+  if (run && s % 4 === 0) mnote(c[1 + (s >> 2) % 3] + 12, dl, .1, .03);
+  if (mood !== 'drive' || floor(i / 128) % 2) { const m = MEL[bar][s]; if (m) mnote(m, dl, .3, .06, 'triangle'), mnote(m + 12, dl, .12, .018, 'sine'); }
+  if (s === 4 || s === 12) mnote(96, dl, .05, .03, 'square');
+  if (s % 8 === 7) mnote(103, dl, .03, .014, 'square');
+}
+function tickMusic() {
+  beat = T / SPB; const q = SPB / 4;
+  if (stepT < T - .2) { stepT = T; }
+  while (stepT < T + .12) { if (sceneName) musicStep(nextStep, stepT - T); nextStep++; stepT += q; }
+  if (music && Kit.ctx) music.gain.setTargetAtTime(T < duck ? .2 : .5, Kit.ctx.currentTime, .15);
+}
+const pulse = (off = 0) => { const p = (beat + off) % 1; return Math.exp(-p * 5); };
+const Z = {
+  clank(n = 0) { Kit.noise({ d: .06, v: .28, freq: 2600 }); Kit.tone({ freq: 190, to: 130, d: .12, v: .3, type: 'triangle' }); const sc = [72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96, 98, 100, 103]; Kit.tone({ freq: mf(sc[n % 14]), d: .3, v: .18, type: 'triangle', t: .05 }); Kit.tone({ freq: mf(sc[n % 14]) * 2, d: .4, v: .07, t: .07 }); },
+  weld() { for (let i = 0; i < 4; i++) Kit.noise({ t: .14 + i * .07, d: .06, v: .09, freq: 4200, q: 2 }); },
+  boing() { Kit.tone({ freq: 160, to: 620, d: .22, v: .28 }); Kit.tone({ freq: 620, to: 260, d: .3, v: .16, t: .2 }); },
+  splash() { Kit.noise({ d: .5, v: .24, freq: 900, to: 300 }); Kit.noise({ d: .3, v: .12, freq: 3000, t: .05 }); },
+  clonk(v = 1) { Kit.tone({ freq: 170 + random() * 30, to: 90, d: .08, v: .2 * v, type: 'triangle' }); Kit.noise({ d: .04, v: .1 * v, freq: 700 }); },
+  wood() { for (let i = 0; i < 7; i++) Kit.tone({ freq: 380 + random() * 500, d: .06, v: .13, t: i * .045 + random() * .03, type: 'triangle' }); Kit.noise({ d: .2, v: .2, freq: 600 }); },
+  puff() { Kit.noise({ d: .16, v: .1, freq: 500 }); }, ratchet() { for (let i = 0; i < 6; i++) Kit.tone({ freq: 900 + i * 60, d: .025, v: .08, t: i * .05, type: 'square' }); },
+  whistle() { for (const f of [587, 740, 880]) { Kit.tone({ freq: f, d: .28, v: .09, type: 'triangle' }); Kit.tone({ freq: f, d: .7, v: .09, t: .36, type: 'triangle' }); } },
+  siren() { for (let i = 0; i < 3; i++) { Kit.tone({ freq: 660, d: .2, v: .1, t: i * .44, type: 'triangle' }); Kit.tone({ freq: 494, d: .2, v: .1, t: .22 + i * .44, type: 'triangle' }); } },
+  cow() { Kit.tone({ freq: 170, to: 125, d: .75, v: .13, type: 'sawtooth', a: .08 }); }, sheep() { for (let i = 0; i < 5; i++) Kit.tone({ freq: 420 - i * 12, d: .06, v: .1, t: i * .085, type: 'sawtooth' }); },
+  duck() { for (const t of [0, .17]) Kit.tone({ freq: 520, to: 330, d: .1, v: .13, t, type: 'sawtooth' }); }, cat() { Kit.tone({ freq: 560, to: 940, d: .18, v: .12, type: 'triangle' }); Kit.tone({ freq: 940, to: 520, d: .3, v: .12, t: .18, type: 'triangle' }); },
+  bird() { for (let i = 0; i < 4; i++) Kit.tone({ freq: 1700 + (i % 2) * 500, to: 2300, d: .06, v: .08, t: i * .09 }); }, dot(i) { const n = MELS[tuneI][i % MELS[tuneI].length] + 12; Kit.tone({ freq: mf(n), d: .35, v: .2, type: 'triangle' }); Kit.tone({ freq: mf(n + 12), d: .25, v: .06 }); },
+};
+const hornOf = v => { if (v.kind === 'rail') Z.whistle(); else if (v.siren) Z.siren(); else if (v.kind === 'road') Kit.sfx.horn(); else Kit.sfx.whoosh(); };
+const MELS = ['60 60 67 67 69 69 67 65 65 64 64 62 62 60 67 67 65 65 64 64 62 67 67 65 65 64 64 62', '60 62 64 60 60 62 64 60 64 65 67 64 65 67 67 69 67 65 64 60 67 69 67 65 64 60 60 55 60 60 55 60', '64 64 65 67 67 65 64 62 60 60 62 64 64 62 62 64 64 65 67 67 65 64 62 60 60 62 64 62 60 60', '64 64 64 64 64 64 64 67 60 62 64 65 65 65 65 65 64 64 64 64 62 62 64 62 67'].map(s => s.split(' ').map(Number));
+let tuneI = 0;
+
+// 柔和的引擎声：两个三角波过低通
+let eng = null;
+function engine(on, sp = 0, gas = 0, kind = 'road') {
+  const c = Kit.ctx; if (!on) { if (eng) { const e = eng; eng = null; e.g.gain.setTargetAtTime(0, e.c.currentTime, .08); setTimeout(() => { try { e.o.stop(); e.o2.stop(); } catch {} }, 500); } return; }
+  if (!c || c.state !== 'running') return;
+  if (!eng) { const o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), a = c.createGain(); o.type = 'triangle'; o2.type = 'triangle'; f.type = 'lowpass'; f.frequency.value = 420; a.gain.value = 0; o.connect(f); o2.connect(f); f.connect(a).connect(Kit.out); o.start(); o2.start(); eng = { o, o2, f, g: a, c }; }
+  const base = kind === 'fly' ? 95 : kind === 'rocket' ? 48 : kind === 'rail' ? 52 : 62, fr = base + sp * .16 + gas * 14, n = c.currentTime;
+  eng.o.frequency.setTargetAtTime(fr, n, .06); eng.o2.frequency.setTargetAtTime(fr * 1.51, n, .06); eng.g.gain.setTargetAtTime(.035 + gas * .05 + min(.03, sp * .0001), n, .08);
+}
+
+// ───────────────────────── 粒子 ─────────────────────────
+let parts = [];
+function spark(x, y, o = {}) { if (parts.length > 260) return; parts.push({ x, y, vx: 0, vy: 0, g: 900, r: 6, c: Y, k: 0, a: 0, va: 0, l: .6, m: .6, ...o }); }
+function burst(x, y, n, o = {}) { const { sp = 260, cols = [Y, P, W0], up = 80, ...q } = o; for (let i = 0; i < n; i++) { const a = random() * TAU, s = sp * (.35 + random()); const l = .35 + random() * .45; spark(x, y, { vx: cos(a) * s, vy: sin(a) * s - up, r: 1.6 + random() * 3.6, c: pick(cols), k: i % 3, va: random() * 14 - 7, l, m: l, ...q }); } }
+function puff(x, y, o = {}) { const l = 1 + random() * .6; spark(x, y, { vx: random() * 30 - 15, vy: -50 - random() * 30, g: -10, r: 12, grow: 22, c: W0, k: 0, l, m: l, ...o }); }
+function tickParts(dt) { let j = 0; for (let i = 0; i < parts.length; i++) { const p = parts[i]; if ((p.l -= dt) <= 0) continue; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.a += p.va * dt; if (p.grow) p.r += p.grow * dt; parts[j++] = p; } parts.length = j; }
+const softs = {}; const soft = c => softs[c] ||= (() => { const s = cvsOf(128, 128), g = s.getContext('2d'); g.fillStyle = rad(g, 64, 64, 4, 64, al(c, .95), al(c, .8), al(c, .3), al(c, 0)); g.fillRect(0, 0, 128, 128); return s; })();
+function drawParts(g) { for (const p of parts) { const f = min(1, p.l / p.m * 2); if (p.grow) { g.globalAlpha = f * .7; g.drawImage(soft(p.c), p.x - p.r * 1.4, p.y - p.r * 1.4, p.r * 2.8, p.r * 2.8); g.globalAlpha = 1; continue; } const r = p.r * f; if (p.k === 0) disc(g, p.c, p.x, p.y, r); else { g.save(); g.translate(p.x, p.y); g.rotate(p.a); p.k === 1 ? box(g, p.c, 0, 0, r * 1.8, r * 1.8) : poly(g, p.c, 0, -r * 1.2, r * 1.1, r, -r * 1.1, r); g.restore(); } } }
+
+// ───────────────────────── 通用界面：半透明的纸圆片 + 细线图标 ─────────────────────────
+let btns = [];
+const btn = (id, x, y, r, col, icon, on) => ({ id, x, y, r, col, icon, on, p: 0 });
+function hitBtn(x, y) { return btns.find(b => !b.off && hypot(x - b.x, y - b.y) < max(b.r + 8, 44)); }
+const discs = {};
+function paper(g, r, main) { const k = main ? 'm' : 'n', s = discs[k] ||= sprite(280, 280, 1.4, g => { onlyShadow(g, 1.4, 22, al(PLUM, main ? .5 : .3), 6, 12, g => disc(g, '#000', 0, 0, 98)); if (!main) { g.globalCompositeOperation = 'destination-out'; disc(g, '#000', 0, 0, 100); g.globalCompositeOperation = 'source-over'; } g.fillStyle = main ? lin(g, -50, -100, 50, 100, '#FFFAF0', '#F1E4CD') : 'rgba(255,249,236,.62)'; g.beginPath(); g.arc(0, 0, 100, 0, TAU); g.fill(); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 98.5, 0, TAU); g.stroke(); }); const q = r / 100; g.save(); g.scale(q, q); blit(g, s); g.restore(); }
+function drawBtn(g, b) {
+  if (b.off) return; b.p = max(0, b.p - .07); const s = (1 - sin(b.p * PI) * .1) * (b.sel ? 1.12 : 1) + (b.beat ? pulse() * .035 : 0);
+  g.save(); g.translate(b.x, b.y); g.scale(s, s); paper(g, b.r, b.beat || b.sel); g.strokeStyle = g.fillStyle = b.sel ? R : PLUM; g.lineWidth = max(2, b.r * .055); g.lineCap = g.lineJoin = 'round'; ICON[b.icon](g, b.r); g.restore();
+}
+const st = (g, ...p) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); };
+const arc = (g, x, y, r, a = 0, b = TAU) => { g.beginPath(); g.arc(x, y, r, a, b); g.stroke(); };
+const ICON = {
+  play(g, r) { g.fillStyle = R; g.strokeStyle = R; g.lineWidth = r * .1; g.beginPath(); g.moveTo(-r * .2, -r * .33); g.lineTo(r * .38, 0); g.lineTo(-r * .2, r * .33); g.closePath(); g.fill(); g.stroke(); },
+  menu(g, r) { const q = r * .2; g.beginPath(); g.roundRect(-q * 1.75, -q * 1.75, q * 1.4, q * 1.4, q * .25); g.stroke(); arc(g, q * 1.05, -q * 1.05, q * .75); g.beginPath(); g.moveTo(-q * 1.05, q * .35); g.lineTo(-q * .3, q * 1.75); g.lineTo(-q * 1.8, q * 1.75); g.closePath(); g.stroke(); g.beginPath(); g.roundRect(q * .35, q * .35, q * 1.4, q * 1.4, q * .25); g.stroke(); },
+  again(g, r) { arc(g, 0, 0, r * .34, -PI * .3, PI * 1.35); st(g, r * .04, -r * .36, r * .21, -r * .28, r * .13, -r * .1); },
+  wrench(g, r) { g.save(); g.rotate(PI / 4); g.beginPath(); g.arc(0, -r * .26, r * .17, -PI * .28, PI * 1.28); g.stroke(); st(g, -r * .1, -r * .4, -r * .1, -r * .27, r * .1, -r * .27, r * .1, -r * .4); st(g, -r * .07, -r * .1, -r * .07, r * .42, r * .07, r * .42, r * .07, -r * .1); g.restore(); },
+  frame(g, r) { g.beginPath(); g.roundRect(-r * .42, -r * .34, r * .84, r * .68, r * .06); g.stroke(); g.beginPath(); g.arc(0, r * .1, r * .2, PI, TAU); g.closePath(); g.stroke(); disc(g, PLUM, -r * .1, r * .14, r * .05); disc(g, PLUM, r * .1, r * .14, r * .05); },
+  dice(g, r) { g.save(); g.rotate(.2); g.beginPath(); g.roundRect(-r * .34, -r * .34, r * .68, r * .68, r * .14); g.stroke(); for (const [x, y] of [[-1, -1], [1, 1], [0, 0], [1, -1], [-1, 1]]) disc(g, PLUM, x * r * .17, y * r * .17, r * .055); g.restore(); },
+  cam(g, r) { g.beginPath(); g.roundRect(-r * .42, -r * .22, r * .84, r * .54, r * .1); g.stroke(); st(g, -r * .16, -r * .22, -r * .1, -r * .34, r * .1, -r * .34, r * .16, -r * .22); arc(g, 0, r * .05, r * .15); },
+  body(g, r) { g.beginPath(); g.arc(0, r * .2, r * .42, PI, TAU); g.closePath(); g.stroke(); g.beginPath(); g.arc(0, r * .06, r * .19, PI, TAU); g.closePath(); g.stroke(); },
+  wheel(g, r) { arc(g, 0, 0, r * .4); arc(g, 0, 0, r * .1); for (let i = 0; i < 4; i++) st(g, cos(i * PI / 2) * r * .1, sin(i * PI / 2) * r * .1, cos(i * PI / 2) * r * .4, sin(i * PI / 2) * r * .4); },
+  deco(g, r) { g.beginPath(); for (let i = 0; i < 10; i++) { const a = -PI / 2 + i * PI / 5, q = r * (i % 2 ? .21 : .44); g.lineTo(cos(a) * q, sin(a) * q); } g.closePath(); g.stroke(); },
+  paint(g, r) { g.beginPath(); g.moveTo(0, -r * .44); g.bezierCurveTo(r * .12, -r * .2, r * .3, -r * .02, r * .3, r * .14); g.arc(0, r * .14, r * .3, 0, PI); g.bezierCurveTo(-r * .3, -r * .02, -r * .12, -r * .2, 0, -r * .44); g.stroke(); arc(g, 0, r * .14, r * .16, PI * .6, PI); },
+};
+// 示范小手，指尖在 0,0
+const handS = () => handS.s ||= sprite(240, 300, 2, g => { const sh = g => { g.translate(0, -90); g.fillStyle = '#FFF8EA'; g.beginPath(); g.moveTo(-13, 12); g.arc(0, 12, 13, PI, TAU); g.lineTo(13, 58); g.bezierCurveTo(16, 50, 34, 50, 35, 62); g.bezierCurveTo(38, 54, 55, 56, 55, 68); g.bezierCurveTo(58, 62, 73, 65, 73, 78); g.lineTo(73, 104); g.bezierCurveTo(73, 130, 58, 142, 36, 142); g.bezierCurveTo(12, 142, 2, 134, -10, 118); g.lineTo(-38, 84); g.bezierCurveTo(-44, 74, -32, 66, -24, 73); g.lineTo(-13, 82); g.closePath(); g.fill(); }; onlyShadow(g, 2, 14, al(PLUM, .55), 10, 14, sh); g.save(); sh(g); g.clip(); g.fillStyle = lin(g, -40, 0, 70, 150, 'rgba(200,150,140,0)', 'rgba(200,150,140,.06)', 'rgba(170,110,120,.34)'); g.fillRect(-60, 0, 160, 160); g.restore(); g.save(); g.translate(0, -90); g.strokeStyle = 'rgba(120,70,90,.35)'; g.lineWidth = 2.4; g.lineCap = 'round'; st(g, 35, 64, 35, 82); st(g, 55, 70, 55, 85); g.restore(); });
+function hand(g, x, y, press = 0, a = 1) {
+  g.save(); g.globalAlpha = a; g.translate(x, y); if (press) { g.strokeStyle = 'rgba(255,248,232,.9)'; g.lineWidth = 3; g.beginPath(); g.arc(0, 4, 26 + press * 8, 0, TAU); g.stroke(); g.fillStyle = 'rgba(255,248,232,.25)'; g.fill(); }
+  g.rotate(-.3); const s = 1 - press * .08; g.scale(s, s); blit(g, handS(), 0, 90); g.restore();
+}
+const gears = {};
+function gear(g, x, y, r, n, a, c) {
+  const s = gears[n + c] ||= sprite(230, 230, 1.2, g => { const f = g => { g.fillStyle = c; g.beginPath(); for (let i = 0; i < n; i++) { const q = TAU / n, b = i * q; g.arc(0, 0, 100, b, b + q * .42); g.arc(0, 0, 83, b + q * .54, b + q * .96); } g.closePath(); g.arc(0, 0, 50, 0, TAU, true); g.fill(); for (let i = 0; i < 3; i++) { g.save(); g.rotate(i * PI / 1.5); box(g, c, 0, -30, 14, 48); g.restore(); } disc(g, c, 0, 0, 20); }; f(g); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = .5; g.drawImage(stip, -115, -115, 230, 230); g.globalAlpha = 1; g.strokeStyle = 'rgba(70,34,66,.16)'; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 66, 0, TAU); g.stroke(); disc(g, 'rgba(60,28,58,.5)', 0, 0, 7); });
+  g.save(); g.translate(x, y); g.scale(r / 100, r / 100); g.save(); g.globalAlpha = .22; g.translate(16, 16); g.rotate(a); blit(g, gsh(n, c, s)); g.restore(); g.rotate(a); blit(g, s); g.restore();
+}
+function gsh(n, c, s) { return gears['s' + n] ||= sprite(230, 230, .6, g => { blit(g, s); g.globalCompositeOperation = 'source-in'; g.fillStyle = PLUM; g.fillRect(-200, -200, 400, 400); }); }
+function layer(w, h, draw) { const r = DPR(), c = document.createElement('canvas'); c.width = w * r; c.height = h * r; const q = c.getContext('2d'); q.scale(r, r); draw(q); return c; }
+// 墙面：一个色相的渐变 + 斜射进来的窗光
+function wall(g, c, o = {}) {
+  g.fillStyle = lin(g, 0, 0, W * .5, H, mix(c, '#FFF1D8', .3), c, mix(c, '#6B4560', .3)); g.fillRect(0, 0, W, H); g.save(); g.translate(W / 2, H / 2); shade(g, W, H, .2, .1); g.restore();
+  if (o.win !== 0) { const n = min(W, H), x0 = W * (o.wx ?? .1), y0 = -n * .1; g.save(); g.transform(1, .28, -.62, 1, x0, y0); const pw = n * .3, ph = n * .46; for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) { g.fillStyle = lin(g, 0, 0, 0, n, 'rgba(255,236,196,.42)', 'rgba(255,226,180,.1)'); const x = i * (pw + n * .035) + n * .3, y = j * (ph + n * .035); g.beginPath(); g.roundRect(x, y, pw, ph, 2); g.fill(); } g.restore(); }
+}
+const flat = (g, c, x, y, r, a = .3) => { g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.clip(); g.fillStyle = lin(g, x - r * .4, y - r, x + r * .4, y + r, mix(c, '#FFE9C4', .28), c, mix(c, PLUM, .24)); g.fillRect(x - r, y - r, r * 2, r * 2); g.translate(x, y); shade(g, r * 2, r * 2, a, .25); g.restore(); };
+
+// 换场：一张纸扫过去
+function go(name, arg) { if (wipe) return; wipe = { t: 0, name, arg, done: 0 }; Kit.sfx.whoosh(); }
+function setScene(name, arg) { engine(false); parts = []; btns = []; sceneName = name; scene = SCENES[name](arg); mood = name === 'drive' ? 'drive' : 'factory'; scene.layout(); atmos(); }
+function drawWipe(g, dt) {
+  wipe.t += dt; const t = wipe.t; if (t > .46 && !wipe.done) { wipe.done = 1; setScene(wipe.name, wipe.arg); }
+  [[P, 0], [R, .05], [CREAM, .1]].forEach(([c, d]) => { const a = smooth(clamp((t - d) / .34, 0, 1)), b = smooth(clamp((t - .5 - (.1 - d)) / .36, 0, 1)), sl = H * .28, L = W + sl; const x1 = a * L, x0 = b * L; if (x1 > x0) poly(g, c, x0 - (b ? 0 : sl), 0, x1, 0, x1 - sl, H, x0 - sl, H); });
+  if (t > 1) wipe = null;
+}
+// 盖在最上面的一层光：油墨飞白、暗角、整屏色温
+const grain = document.getElementById('grain');
+function atmos() {
+  if (!scene) return; grain.width = W; grain.height = H; grain.style.width = W + 'px'; grain.style.height = H + 'px'; const g = grain.getContext('2d'), c = scene.cast || ['rgba(255,214,150,.13)', 'rgba(76,38,78,.2)'], n = hypot(W, H);
+  g.fillStyle = rad(g, W * .22, -H * .1, 0, n * .7, c[0], 'rgba(255,214,150,0)'); g.fillRect(0, 0, W, H); g.fillStyle = rad(g, W * .42, H * .38, n * .3, n * .72, 'rgba(76,38,78,0)', c[1]); g.fillRect(0, 0, W, H); g.fillStyle = g.createPattern(fleck, 'repeat'); g.fillRect(0, 0, W, H);
+}
+
+const SCENES = {};
+// 窗外植物投进来的影子（静态，画进背景）
+function foliage(g, x, y, k, a = .16, seed = 3) {
+  const lay = cvsOf(700, 700), q = lay.getContext('2d'); onlyShadow(q, 1, 10, al(PLUM, 1), 0, 0, q => { for (let b = 0; b < 4; b++) { q.save(); q.translate(-10, 20 + b * 40); q.rotate(.12 + b * .3 + hash(seed + b) * .12); line(q, '#000', 4, 0, 0, 560 - b * 50, 0); for (let i = 0; i < 12; i++) { const px = 60 + i * (40 - b * 3), l = (150 - i * 6) * (1 - b * .1); for (const s of [-1, 1]) { q.save(); q.translate(px, 0); q.rotate(s * (.75 - i * .025)); q.beginPath(); q.moveTo(0, 0); q.quadraticCurveTo(l * .5, -15, l, 0); q.quadraticCurveTo(l * .5, 15, 0, 0); q.fill(); q.restore(); } } q.restore(); } });
+  g.save(); g.globalAlpha = a; g.drawImage(lay, x, y, 700 * k, 700 * k); g.restore();
+}
+// ───────────────────────── 开始画面 ─────────────────────────
+SCENES.title = () => {
+  let bg, cars = [V[0], V[4], V[8], V[3]].map((v, i) => ({ v, i })), kick = 0, hop = 0;
+  const s = {
+    cast: ['rgba(255,206,140,.2)', 'rgba(76,30,84,.3)'],
+    layout() {
+      const port = H > W, r = min(W, H) * .1; s.R = min(W, H) * (port ? .4 : .36); s.cx = W * (port ? .5 : .62); s.cy = H * (port ? .46 : .43); s.gy = H * .81; s.z = min(W, H) / 820;
+      btns = [btn('play', s.cx, s.cy, r, Y, 'play', () => { const n = V.findIndex(v => !save.stars[v.id]); n < 0 ? go('menu') : go('build', n); })]; btns[0].beat = 1;
+      bg = layer(W, H, g => {
+        g.fillStyle = lin(g, 0, 0, W * .25, H, '#F3C79C', '#E8A58C', '#B97489', '#7E527A'); g.fillRect(0, 0, W, H); g.save(); g.translate(W / 2, H / 2); shade(g, W, H, .24, .1); g.restore();
+        g.fillStyle = rad(g, s.cx, s.cy, s.R * .7, s.R * 2, 'rgba(255,226,170,.5)', 'rgba(255,200,150,.12)', 'rgba(255,200,150,0)'); g.fillRect(0, 0, W, H); 
+        g.save(); g.beginPath(); g.arc(s.cx, s.cy, s.R, 0, TAU); g.clip(); g.fillStyle = lin(g, s.cx - s.R * .4, s.cy - s.R, s.cx + s.R * .3, s.cy + s.R, '#F0785A', '#DB5540', '#B53F48'); g.fillRect(0, 0, W, H); g.translate(s.cx, s.cy); shade(g, s.R * 2, s.R * 2, .5, .2); g.restore();
+        // 远近三层厂房，越远越融进天色
+        const n = min(W, H), saw = (x, y, w, h, k, c) => { for (let i = 0; i < k; i++) { const q = w / k; g.fillStyle = c; g.beginPath(); g.moveTo(x + i * q, H); g.lineTo(x + i * q, y); g.lineTo(x + (i + 1) * q + .5, y + h); g.lineTo(x + (i + 1) * q + .5, H); g.fill(); } }, stackC = (x, y, w, c) => { poly(g, c, x - w * .4, y, x + w * .4, y, x + w * .55, H, x - w * .55, H); };
+        const c1 = lin(g, 0, H * .4, 0, s.gy, '#D98F8B', '#C98592'), c2 = lin(g, 0, H * .5, 0, s.gy, '#A9607A', '#A06684'), c3 = lin(g, 0, H * .58, 0, s.gy, '#6E3F62', '#7B4C72');
+        stackC(W * .36, H * .42, n * .05, c1); stackC(W * .43, H * .48, n * .05, c1); saw(W * .3, H * .6, n * .5, n * .07, 4, c1); saw(-10, H * .58, n * .4, n * .07, 3, c1);
+        dome(g, c2, W * .1, s.gy, n * .17, n * .24); saw(W * .8, H * .57, n * .6, n * .09, 4, c2); stackC(W * .86, H * .36, n * .055, c2);
+        for (let i = 0; i < 6; i++) { const x = W * .8 + n * .035 + i * n * .055; g.fillStyle = 'rgba(255,214,150,.75)'; g.fillRect(x, H * .7, n * .022, n * .035); }
+        stackC(W * .9 + n * .05, H * .45, n * .06, c3); s.ch = [[W * .86, H * .36], [W * .9 + n * .05, H * .45]];
+        // 地台
+        g.fillStyle = lin(g, 0, s.gy, 0, H, '#5E3A5C', '#3C2545'); g.fillRect(0, s.gy, W, H); g.fillStyle = 'rgba(255,206,160,.8)'; g.fillRect(0, s.gy, W, 3); g.fillStyle = lin(g, 0, s.gy + 3, 0, s.gy + 60, 'rgba(255,190,150,.22)', 'rgba(255,190,150,0)'); g.fillRect(0, s.gy + 3, W, 60);
+        foliage(g, -n * .1, -n * .12, n / 820 * 1.05, .2);
+      });
+    },
+    draw(g, dt) {
+      g.drawImage(bg, 0, 0, W, H); const port = H > W, z = s.z, n = min(W, H);
+      if (s.pb !== floor(beat / 2)) { s.pb = floor(beat / 2); const c = s.ch[s.pb % 2]; puff(c[0], c[1], { r: 12 * z, grow: 26, c: '#F3CDB4', vy: -34, vx: 16, l: 2.2, m: 2.2 }); }
+      kick *= .97; s.ga = (s.ga || 0) + dt * (.22 + kick * 8); gear(g, s.cx + s.R * .86, s.cy - s.R * .52, s.R * .26, 14, s.ga, '#E8B45A'); gear(g, s.cx + s.R * .5, s.cy - s.R * .84, s.R * .17, 10, -s.ga * 1.4 + .16, '#F3E4C9');
+      drawParts(g);
+      const fs = port ? W * .13 : min(W * .078, H * .115); g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.font = `600 ${fs}px ${FONT}`; const gap = fs * 1.16, tx = port ? W / 2 - gap * 2 + fs * .08 : W * .07, ty = port ? H * .17 : H * .4; '造车工厂'.split('').forEach((c, i) => { g.fillStyle = 'rgba(76,30,84,.2)'; g.fillText(c, tx + i * gap + fs * .05, ty + fs * .06); g.fillStyle = port ? '#4B2A4C' : '#FFF4E0'; g.fillText(c, tx + i * gap, ty); });
+      g.fillStyle = port ? '#4B2A4C' : '#FFF4E0'; g.fillRect(tx + fs * .04, ty + fs * .36, fs * .5, 3);
+      const N = cars.length, sp0 = max(560, W / z / 1.7); s.off = (s.off || 0) + dt * 62; hop = max(0, hop - dt * 2);
+      for (const c of cars) {
+        const x = (((c.i * sp0 * z + s.off + W * .52) % (N * sp0 * z)) + N * sp0 * z) % (N * sp0 * z) - 260 * z, j = c.i === s.hop ? sin(hop * PI) * 40 : 0; c.x = x; if (x > W + 260 * z) continue; const k = .74 * z;
+        caster(g, c.v, x + j * .4, s.gy + 2, k, 0, .5 * (1 - j / 90)); g.save(); g.translate(x, s.gy - j + sin(T * 5 + c.i) * .7); g.scale(k, k); drawCar(g, c.v, { q: k * DPR(), t: T + c.i, wheels: c.v.wheels.map(p => ({ e: 0, phi: s.off / (p.w / 2 * k) })) }); g.restore();
+      }
+      g.fillStyle = 'rgba(255,214,176,.14)'; for (let x = (s.off % 90) - 90; x < W; x += 90) g.fillRect(x, s.gy + 16 * z, 40, 3);
+    },
+    down(p) { if (hypot(p.x - s.cx - s.R * .72, p.y - s.cy + s.R * .66) < s.R * .42) { kick = 1; Z.ratchet(); return; } for (const c of cars) if (abs(p.x - c.x) < 150 && p.y > s.gy - 200 && p.y < s.gy + 20) { s.hop = c.i; hop = 1; hornOf(c.v); return; } for (const c of s.ch || []) if (hypot(p.x - c[0], p.y - c[1]) < 90) { for (let i = 0; i < 4; i++) puff(c[0], c[1], { r: 18, c: '#F3CDB4' }); Z.puff(); return; } Kit.sfx.tap(); burst(p.x, p.y, 8); },
+  }; return s;
+};
+// 落在地面上的投影：剪影翻下来、斜着拉长
+function caster(g, v, x, y, k, a = 0, op = .4, col = '#2E1838') { if (op <= 0) return; const s = silh(v, col); g.save(); g.globalAlpha = op; g.translate(x, y - 4 * k); g.rotate(a); g.transform(1, 0, -.95, -.34, 0, 0); g.scale(k, k); blit(g, s, v.cx, -v.bh / 2); g.restore(); }
+
+// ───────────────────────── 选车海报墙 ─────────────────────────
+SCENES.menu = () => {
+  let bg; const kick = {}; const s = {
+    layout() {
+      const port = H > W, cols = 5, rows = Math.ceil(20 / cols), m = port ? 24 : 108, top = port ? 206 : 30, bot = port ? 190 : 150, gap = port ? 14 : 18;
+      const cw = (W - m * 2 - gap * (cols - 1)) / cols, ch = (H - top - bot - gap * (rows - 1)) / rows;
+      s.cards = V.map((v, i) => ({ i, n: save.stars[v.id] | 0, c: SETS[v.pal].paper[(i + floor(i / 5)) % 3], x: m + (i % cols) * (cw + gap) + cw / 2, y: top + floor(i / cols) * (ch + gap) + ch / 2, w: cw, h: ch }));
+      const next = s.cards.findIndex(c => !c.n); s.next = next; const by = H - bot / 2 - 2; s.inv = { x: W / 2 - (port ? 80 : 90), y: by, w: port ? 480 : 600, h: bot - 44 };
+      btns = [btn('gallery', W / 2 + (port ? 240 : 292), by, 46, W0, 'frame', () => go('gallery')), btn('home', 54, 146, 42, W0, 'play', () => go('build', max(0, next)))]; btns[1].off = 1;
+      s.mine = carFrom(save.cars.at(-1) || { body: 'burger', col: Y, pat: '', w: ['square', 'flower'], deco: [{ t: 'prop', x: 0, y: -316 }, { t: 'boost', x: -190, y: -110 }] });
+      const pad = cw * .5, thumb = (c, v) => { const q = min(cw * .74 / v.bw, ch * .52 / v.bh), dn = c.n > 0; return layer(cw + pad * 2, ch + pad * 2, g => { // 一张小海报
+        const w = cw, h = ch, x0 = pad, y0 = pad, gy = y0 + h * .73; onlyShadow(g, DPR(), 14, al(PLUM, .42), 7, 11, g => box(g, '#000', x0 + w / 2, y0 + h / 2, w, h, 5)); g.beginPath(); g.roundRect(x0, y0, w, h, 5); g.clip();
+        g.fillStyle = lin(g, x0, y0, x0 + w * .4, y0 + h, mix(c.c, '#FFF6E4', .4), c.c, mix(c.c, PLUM, .16)); g.fillRect(x0, y0, w, h);
+        const ac = SETS[v.pal].c[(c.i * 2 + v.pal) % 3], k = c.i % 4; g.save(); g.globalAlpha = dn ? .9 : .28; if (k === 0) flat(g, ac, x0 + w * .74, y0 + h * .34, h * .24, .4); if (k === 1) { g.fillStyle = lin(g, x0, y0, x0 + w * .5, y0 + h * .6, ac, mix(ac, c.c, .5)); poly(g, g.fillStyle, x0, y0, x0 + w * .46, y0, x0, y0 + h * .62); } if (k === 2) { g.fillStyle = lin(g, 0, y0, 0, y0 + h, ac, mix(ac, c.c, .6)); g.fillRect(x0 + w * .66, y0, w * .2, h * .73); } if (k === 3) { g.fillStyle = lin(g, x0, y0, x0 + w, y0 + h, mix(ac, '#FFE9C4', .3), ac); g.beginPath(); g.arc(x0 + w * .3, gy, h * .42, PI, TAU); g.fill(); } g.restore();
+        g.fillStyle = mix(c.c, PLUM, .2); g.fillRect(x0, gy, w, h); g.fillStyle = 'rgba(255,246,226,.5)'; g.fillRect(x0, gy, w, 1.5); 
+        const cx = x0 + w / 2; if (dn) { caster(g, v, cx - v.cx * q, gy, q, 0, .34); g.save(); g.translate(cx, gy); g.scale(q, q); g.translate(-v.cx, 0); drawCar(g, v, { q: q * DPR(), t: 1 }); g.restore(); } else { g.save(); g.translate(cx, gy); g.scale(q, q); g.globalAlpha = .62; const sl = silh(v, mix(c.c, PLUM, .7)); blit(g, sl, 0, -v.bh / 2); g.restore(); }
+        g.save(); g.translate(x0 + w / 2, y0 + h / 2); shade(g, w, h, .16, .2); g.restore(); for (let i = 0; i < 3; i++) star(g, i < c.n ? SETS[v.pal].c[0] : al(PLUM, .22), cx + (i - 1) * min(26, w * .16), y0 + h * .875, min(8, h * .055));
+      }); };
+      for (const c of s.cards) c.img = thumb(c, V[c.i]); s.pad = pad;
+      bg = layer(W, H, g => { wall(g, '#CDA79A', { wx: .02 }); foliage(g, W - min(W, H) * .62, -40, min(W, H) / 820 * .9, .13, 8); const b = s.inv; onlyShadow(g, DPR(), 22, al(PLUM, .4), 8, 14, g => box(g, '#000', b.x, b.y, b.w, b.h, 10)); g.save(); g.beginPath(); g.roundRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h, 10); g.clip(); g.fillStyle = lin(g, b.x - b.w / 2, b.y - b.h, b.x + b.w / 3, b.y + b.h, '#F6DDB2', '#E9B06C', '#CF7F5E'); g.fillRect(0, 0, W, H); g.translate(b.x, b.y); flat(g, R, b.w * .02, b.h * .1, b.h * .62, .4); g.fillStyle = 'rgba(94,44,70,.34)'; g.fillRect(-b.w, b.h * .3, b.w * 2, b.h); shade(g, b.w, b.h, .3); g.restore(); });
+    },
+    draw(g) {
+      g.drawImage(bg, 0, 0, W, H);
+      for (const c of s.cards) { const k = kick[c.i] = max(0, (kick[c.i] || 0) - .05), up = c.i === s.next ? 1 + pulse() * .022 : 1, z = up * (1 - sin(k * PI) * .05), w = (c.w + s.pad * 2) * z, h = (c.h + s.pad * 2) * z; g.drawImage(c.img, c.x - w / 2, c.y - h / 2, w, h); if (c.i === s.next) { g.strokeStyle = `rgba(255,248,232,${.6 + pulse() * .4})`; g.lineWidth = 3; g.beginPath(); g.roundRect(c.x - c.w / 2 * z - 5, c.y - c.h / 2 * z - 5, c.w * z + 10, c.h * z + 10, 9); g.stroke(); } }
+      const b = s.inv, q = (b.h * .86) / 380, gy = b.y + b.h * .3, cx = b.x + b.w * .02; caster(g, s.mine, cx, gy, q, 0, .4); g.save(); g.translate(cx, gy + 4 * q - pulse() * 3); g.scale(q, q); drawCar(g, s.mine, { q: q * DPR(), t: T, gas: 1, wheels: [0, 1].map(() => ({ e: 0, phi: floor(beat) * PI / 2 + smooth(min(1, beat % 1 * 2.5)) * PI / 2 })) }); g.restore();
+      ['square', 'tri', 'flower', 'egg'].forEach((t, i) => { const wp = s['w' + t] ||= wheelPart(t, 0, 0), r = b.h * .2, x = b.x + b.w * [-.38, -.23, .27, .41][i]; g.save(); g.translate(x, b.y + 2); g.scale(r / 56, r / 56); g.save(); g.globalAlpha = .3; g.translate(12, 16); g.rotate(T * .6 * (i % 2 ? -1 : 1)); blit(g, partShadow(wp, 1)); g.restore(); spr(g, wp, r / 56 * DPR(), T * .6 * (i % 2 ? -1 : 1)); g.restore(); });
+    },
+    down(p) {
+      for (const c of s.cards) if (abs(p.x - c.x) < c.w / 2 + 6 && abs(p.y - c.y) < c.h / 2 + 6) { kick[c.i] = 1; Kit.sfx.pop(); say(V[c.i].name); go('build', c.i); return; }
+      const b = s.inv; if (abs(p.x - b.x) < b.w / 2 && abs(p.y - b.y) < b.h / 2 + 8) { Kit.sfx.pop(); say('来发明一辆怪车！'); go('invent'); return; }
+      Kit.sfx.tap(); burst(p.x, p.y, 8);
+    },
+  }; return s;
+};
+
+// ───────────────────────── 拼车 ─────────────────────────
+SCENES.build = lv => {
+  const v = V[lv]; let bg, S0 = 1, items = [], idle = lv ? 0 : 5.2, placed = 0, done = 0, belt = 0, beltV = 0, gk = 0, chase = 0; const hold = new Map();
+  const slots = v.parts.filter(p => !p.fix).map(p => ({ p, full: false, glow: 0 }));
+  const seeded = i => hash(lv * 31 + i * 7.3);
+  slots.forEach((sl, i) => { const p = sl.p, sym = p.k === 'circle' && p.w === p.h ? 1 : p.k === 'rect' ? 2 : p.k === 'plus' ? 1 : 4; const rot = v.rot && sym > 1 && seeded(i) < .62 && !(p.k === 'rect' && p.w > p.h * 2.4) ? (sym === 2 ? 90 : [90, 180, 270][floor(seeded(i + 40) * 3)]) : 0; items.push({ p, key: p.key, sym, rot, ra: rot, st: 'belt', x: 0, y: 0, s: 1, miss: 0, sq: 0, born: 1, o: lv < 3 ? i : seeded(i + 9) }); });
+  for (let i = 0; i < (v.extra || 0); i++) { const o = pick([mk('tri', 0, 0, 90, 80, P), mk('plus', 0, 0, 80, 80, P), mk('semi', 0, 0, 100, 60, P)]); o.key = 'extra'; o.bw = o.w; o.bh = o.h; items.push({ p: o, key: 'extra', sym: 1, rot: 0, ra: 0, st: 'belt', x: 0, y: 0, s: 1, miss: 0, sq: 0, born: 1, o: .3 + i * .3, extra: 1 }); }
+  items.sort((a, b) => a.o - b.o);
+  const okRot = it => (it.rot % 360 + 360) % (it.sym === 1 ? 1 : 360 / (it.sym === 2 ? 2 : 1)) === 0;
+  const sx = p => s.ox + (p.x - v.cx) * S0, sy = p => s.oy + p.y * S0;
+  const freeSlot = it => slots.filter(q => !q.full && q.p.key === it.key);
+  const covered = sl => { const i = v.parts.indexOf(sl.p); return v.parts.some((p, j) => j < i && !p.fix && abs(p.x - sl.p.x) < (p.bw + sl.p.bw) / 2 - 8 && abs(p.y - sl.p.y) < (p.bh + sl.p.bh) / 2 - 8 && slots.some(q => q.p === p && q.full && q.show)); };
+  const arm = { x: 0, y: 0, tx: 0, ty: 0, busy: 0 };
+  function pack() { // 传送带上从左到右排，放不下的在右边等
+    const list = items.filter(i => i.st !== 'done' && i.st !== 'snap'), room = W - (s.port ? 40 : 70); let w = 0; const vis = [];
+    for (const it of list) { const tilt = it.rot % 180 !== 0, bw = tilt ? it.p.bh : it.p.bw, bh = tilt ? it.p.bw : it.p.bh; it.bs = min(S0, (s.bh - 92) / bh, (s.port ? 160 : 190) / bw); it.cw = max(92, bw * it.bs) + 40; if (w + it.cw > room && vis.length) break; w += it.cw; vis.push(it); }
+    let x = (W - w) / 2; for (const it of items) it.vis = false; for (const it of vis) { it.vis = true; it.tx = x + it.cw / 2; it.ty = s.by + (s.bh - 40) / 2 - 2; x += it.cw; }
+    for (const it of list) if (!it.vis) { it.tx = W + 200; it.ty = s.by + s.bh * .4; it.bs ||= .5; }
+  }
+  function snap(it, sl) {
+    if (it.st === 'held') for (const [id, q] of hold) if (q === it) hold.delete(id);
+    sl.full = true; it.sl = sl; it.st = 'snap'; it.tt = 0; it.fx = it.x; it.fy = it.y; it.fs = it.s; it.ra = 0; it.rot = 0; idle = 0; pack();
+  }
+  function release(it, cancel) {
+    if (it.st !== 'held') return; let best = null, bd = 1e9; for (const q of freeSlot(it)) { const d = hypot(it.x - sx(q.p), it.y - sy(q.p)); if (d < bd) { bd = d; best = q; } }
+    const rad = max(62, min(it.p.bw, it.p.bh) * S0 * .4) * (1 + min(3, it.miss) * .45);
+    if (!cancel && best && bd < rad) { if (okRot(it)) return snap(it, best); it.miss++; it.rot = it.miss > 1 ? 0 : it.rot + 90; it.st = 'belt'; Kit.sfx.oops(); say(it.miss > 1 ? '这样就对啦，再放一次！' : '点一点，把它转个方向！'); pack(); return; }
+    it.st = 'belt'; if (!cancel && it.y < s.by - 20) { it.miss++; Kit.sfx.oops(); it.shake = 1; if (it.extra) say('这块用不上，换一块！'); else if (it.miss === 2) { say('看，亮亮的地方！'); if (best) best.glow = 3; } else if (it.miss > 2 && best) best.glow = 3; }
+  }
+  const s = {
+    v, items, slots, get done() { return done; }, sx, sy, okRot, freeSlot, get hold() { return hold; },
+    layout() {
+      const port = s.port = H > W * 1.05; s.bh = port ? clamp(H * .2, 170, 250) : clamp(H * .245, 150, 215); s.by = H - s.bh;
+      const pw = port ? W - 96 : min(W - 330, (s.by - 110) * 1.62), top = port ? 196 : 58, ph = port ? min(s.by - top - 120, pw * 1.15) : s.by - top - 26;
+      s.pan = { x: W / 2 - pw / 2, y: top, w: pw, h: ph }; S0 = min((pw - 150) / v.bw, (ph - (port ? 150 : 128)) / v.bh, 1.5); s.ox = W / 2; s.oy = top + ph - 42;
+      btns = [btn('menu', 54, 146, 42, W0, 'menu', () => go('menu'))]; if (save.stars[v.id]) btns.push(btn('drive', W - 54, 146, 42, Y, 'play', () => { if (!done) go('drive', { lv }); }));
+      s.gears = port ? [[W * .2, s.by - 54, 46, 12], [W * .2 + 70, s.by - 34, 30, 9], [W * .84, s.by - 46, 42, 11]] : [[W - 30, s.by - 128, 46, 12], [W - 66, s.by - 58, 32, 9], [30, s.by - 34, 42, 11]];
+      s.chim = port ? [[-300, 300]] : [[42, H * .5], [W - 40, H * .4]];
+      const hue = s.hue = mix(SETS[v.pal].wall, ['#FFE2B8', '#C98F8A', '#8FA3B8'][lv % 3], [0, .16, .16][lv % 3]); items.forEach(i => { if (i.st === 'belt' && i.born) { i.x = W + 120 + random() * 60; i.y = s.by + s.bh * .4; } }); pack(); s.key = null;
+      bg = layer(W, H, g => {
+        wall(g, hue, { wx: port ? .1 : .16 }); const n = min(W, H), p = s.pan;
+        // 天轨
+        const ry = port ? 176 : 30; g.fillStyle = lin(g, 0, ry - 8, 0, ry + 8, mix(hue, W0, .3), mix(hue, PLUM, .42)); g.fillRect(port ? 0 : 112, ry - 6, port ? W : W - 224, 12); g.fillStyle = al(PLUM, .16); g.fillRect(port ? 0 : 118, ry + 10, port ? W : W - 224, 9);
+        // 两张纸，上面那张是图纸
+        g.save(); g.translate(W / 2, p.y + p.h / 2); g.rotate(-.012); onlyShadow(g, DPR(), 34, al(PLUM, .5), 22, 30, g => box(g, '#000', 0, 0, p.w, p.h, 4)); box(g, mix('#EBD9BC', hue, .25), 0, 0, p.w, p.h, 4); g.restore();
+        g.save(); onlyShadow(g, DPR(), 8, al(PLUM, .35), 3, 4, g => box(g, '#000', W / 2, p.y + p.h / 2, p.w, p.h, 4)); g.beginPath(); g.roundRect(p.x, p.y, p.w, p.h, 4); g.clip(); g.fillStyle = lin(g, p.x, p.y, p.x + p.w * .5, p.y + p.h, '#FCF4E3', '#F5E8D1', '#E6CFC0'); g.fillRect(p.x, p.y, p.w, p.h);
+        const u = p.w / 24; for (let i = 1; i < 60; i++) { g.fillStyle = al(B, i % 4 ? .055 : .12); if (i < 24) g.fillRect(p.x + i * u, p.y, 1.2, p.h); if (i * u < p.h) g.fillRect(p.x, p.y + p.h - i * u, p.w, 1.2); }
+        g.fillStyle = al(PLUM, .4); g.fillRect(p.x + u, s.oy, p.w - u * 2, 2); g.save(); g.translate(W / 2, p.y + p.h / 2); shade(g, p.w, p.h, .13, .3); g.restore();
+        g.save(); g.beginPath(); g.rect(p.x, p.y, p.w, p.h); g.clip(); g.transform(1, .28, -.62, 1, p.x + p.w * .42, p.y - 60); for (let i = 0; i < 2; i++) { g.fillStyle = 'rgba(255,240,196,.5)'; g.fillRect(i * n * .32, 0, n * .29, n * 1.2); } g.restore(); g.restore();
+        foliage(g, port ? -80 : -40, port ? 60 : -60, n / 820 * .82, .15, lv + 2);
+        // 传送带
+        const by = s.by, dk = mix(hue, PLUM, .62); g.fillStyle = lin(g, 0, by - 26, 0, by, al(PLUM, 0), al(PLUM, .28)); g.fillRect(0, by - 26, W, 26); g.fillStyle = lin(g, 0, by, 0, by + s.bh - 46, mix(hue, '#FFE9C8', .5), mix(hue, '#FFE9C8', .14), mix(hue, PLUM, .2)); g.fillRect(0, by, W, s.bh); g.fillStyle = 'rgba(255,246,224,.75)'; g.fillRect(0, by, W, 2.5); g.save(); g.translate(W / 2, by + s.bh / 2); shade(g, W, s.bh, .26, .1); g.restore();
+        g.fillStyle = lin(g, 0, H - 46, 0, H, dk, mix(dk, '#24122C', .5)); g.fillRect(0, H - 46, W, 46); g.fillStyle = 'rgba(255,226,190,.35)'; g.fillRect(0, H - 46, W, 2);
+      });
+      arm.x = arm.tx = W / 2 + s.pan.w * (s.port ? .16 : .3); arm.y = arm.ty = s.pan.y + 60;
+    },
+    draw(g, dt) {
+      g.drawImage(bg, 0, 0, W, H); idle += hold.size ? 0 : dt; gk *= .96; const hue = s.hue;
+      s.chim.forEach(([x, y], i) => { const q = pulse(i * .5) * 6, bot = s.port ? y + 60 : s.by; const f = s.chs ||= lin(g, -20, 0, 26, 0, mix(hue, W0, .28), mix(hue, PLUM, .12), mix(hue, PLUM, .44)); g.save(); g.translate(x, 0); g.fillStyle = f; g.beginPath(); g.moveTo(-15, y - q); g.lineTo(15, y - q); g.lineTo(21, bot); g.lineTo(-21, bot); g.fill(); g.fillRect(-20, y - q - 6, 40, 11); g.restore(); });
+      if (s.pb !== floor(beat)) { s.pb = floor(beat); const c = s.chim[s.pb % s.chim.length]; if (s.pb % 2 === 0) puff(c[0], c[1] - 14, { r: 9, grow: 18, vy: -40, vx: 10, c: mix(hue, W0, .65) }); }
+      s.ga = (s.ga || 0) + dt * (gk * 9) + abs(beltV) * dt * .02; const stepA = (floor(beat) + smooth(min(1, (beat % 1) * 3))) * TAU / 20;
+      s.gears.forEach(([x, y, r, n], i) => gear(g, x, y, r, n, (i % 2 ? -1.3 : 1) * (s.ga + stepA), [mix(hue, PLUM, .3), '#E8D5B4', mix(hue, W0, .35)][i]));
+      belt += beltV * dt; for (let x = -((belt % 64) + 64) % 64; x < W + 64; x += 64) { const y = H - 22; disc(g, 'rgba(255,226,190,.16)', x + 32, y, 13); g.save(); g.translate(x + 32, y); g.rotate(-belt / 13 + stepA); box(g, 'rgba(255,226,190,.4)', 0, 0, 18, 2.5); g.restore(); }
+      g.fillStyle = al(PLUM, .1); for (let x = -((belt % 96) + 96) % 96; x < W + 96; x += 96) g.fillRect(x, s.by + 3, 2, s.bh - 49);
+      // 图纸上的车
+      const q = S0 * DPR(), none = v.mode === 'none'; const at = p => { g.translate(p.x, p.y); g.rotate(p.r * PI / 180); };
+      if (done > 2) chase += dt * dt * 1500; const up = v.kind === 'rocket' ? chase : v.kind === 'fly' ? chase * .3 : 0, bounce = done ? abs(sin(min(1, done / .7) * PI * 2)) * (1 - min(1, done / .7)) * 26 : 0;
+      // 已装好部分的长影子 + 剪影（只有装上新零件时才重画）
+      const key = slots.map(q => q.full && q.show ? 1 : 0).join('') + S0; if (s.key !== key) { s.key = key; s.long = longShadow(v, .3, '#6B3F62', p => p.fix || slots.some(q => q.p === p && q.full && q.show)); s.un = none ? deboss(v.bw + 24, v.bh + 60, max(1, S0), g => { g.translate(-v.cx, v.bh / 2); for (const sl of slots) if (!sl.p.on && !(sl.full && sl.show) && !covered(sl)) { g.save(); at2(g, sl.p); g.fill(); g.restore(); } }, '#D3B8A2') : null; }
+      if (!done && s.un) { g.save(); g.translate(s.ox, s.oy); g.scale(S0, S0); blit(g, s.un, 0, -v.bh / 2); g.restore(); }
+      if (chase < 40) { g.save(); g.globalAlpha = .34 * (1 - chase / 40); g.translate(s.ox + 5 + bounce * .5, s.oy + 6 + bounce * .4); g.scale(S0, S0); g.beginPath(); g.rect((s.pan.x - s.ox) / S0 - 6, -3000, s.pan.w / S0, 3000 + 38 / S0); g.clip(); blit(g, s.long, 0, -v.bh / 2); g.restore(); }
+      g.save(); g.translate(s.ox + (v.kind === 'rocket' ? 0 : chase), s.oy - bounce - up);
+      if (done) { const sq = 1 + sin(min(1, done * 2.4) * PI) * .05, lean = done > 1.75 && done < 2.6 ? -sin((done - 1.75) / .85 * PI) * .05 : 0; g.scale(S0 * sq, S0 / sq); g.translate(-v.cx, 0); g.rotate(v.kind === 'road' || v.kind === 'rail' ? lean : 0); drawCar(g, v, { q, t: T, gas: done > .5, live: 1, beam: clamp((done - .8) * 2, 0, .8), spin: done > .5, wheels: v.wheels.map(p => ({ e: 0, phi: chase / S0 / (p.w / 2) })) }); if (done < .9) { g.globalCompositeOperation = 'source-over'; const u = done / .9, x = lerp(v.x0 - 80, v.x1 + 120, u); g.globalAlpha = .0; g.fillRect(x, -v.bh, 1, 1); } }
+      else {
+        g.scale(S0, S0); g.translate(-v.cx, 0);
+        for (const p of v.parts) {
+          const sl = p.fix ? null : slots.find(q => q.p === p);
+          if (!sl || (sl.full && sl.show)) { if (sl) { g.save(); at(p); g.globalAlpha = .32; const c = cos(-p.r * PI / 180), n = sin(-p.r * PI / 180); blit(g, partShadow(p, q), 4 * c - 6 * n, 4 * n + 6 * c); g.restore(); } g.save(); at(p); spr(g, p, q); g.restore(); continue; }
+          sl.glow = max(0, sl.glow - dt); g.save(); at(p);
+          if (!none || p.on || covered(sl)) { const im = p._d && p._dq === q ? p._d : (p._dq = q, p._d = deboss(p.w + 8, p.h + 8, q, g => { if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fill(); }, v.mode === 'tint' ? mix(p.col, '#F3E2CC', .55) : p.on ? '#E9D6C2' : '#D3B8A2')); if (covered(sl)) g.globalAlpha = .9; blit(g, im); g.globalAlpha = 1; }
+          if (sl.glow > 0) { if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); const a = min(1, sl.glow * 6) * (.5 + .3 * sin(T * 6)); g.globalAlpha = a; g.fillStyle = '#FFE3A3'; g.fill(); g.globalAlpha = min(1, a * 1.5); g.strokeStyle = '#FFF8E6'; g.lineWidth = 5 / S0; g.stroke(); }
+          g.restore();
+        }
+      }
+      g.restore();
+      // 机械臂
+      if (arm.busy > 0) { arm.busy -= dt; if (arm.busy < .42 && arm.busy > .04 && random() < .8) burst(arm.tx, arm.ty + 16, 2, { sp: 320, cols: ['#FFF3D0', '#FFD27A', '#F39A55'], up: 120 }); } else if (!done) { const h = [...hold.values()][0]; arm.tx = h ? lerp(W / 2 + s.pan.w * (s.port ? .16 : .3), h.x, .25) : W / 2 + s.pan.w * (s.port ? .16 : .3) + sin(beat * PI / 2) * 9; arm.ty = s.pan.y + 48 - pulse() * 7; } else { arm.tx = W / 2 + s.pan.w * (s.port ? .16 : .3); arm.ty = s.pan.y + 50 - abs(sin(T * 9)) * 22; }
+      const ak = 1 - Math.exp(-dt * (arm.busy > 0 ? 24 : 7)); arm.x += (arm.tx - arm.x) * ak; arm.y += (arm.ty - arm.y) * ak;
+      drawArm(g, arm.x + (s.port ? 10 : 60), s.port ? 182 : 36, arm.x, arm.y, s.pan.h * (s.port ? .3 : .36), arm.busy > 0 && arm.busy < .42);
+      drawParts(g);
+      // 零件
+      beltV *= .8; for (const it of items) if (it.st === 'belt') {
+        const k = 1 - Math.exp(-dt * 9), dx = (it.tx - it.x) * k; if (it.vis && abs(it.y - it.ty) < 30 && dx < -.1) beltV = max(beltV, min(600, -dx / max(dt, .001) * .8)); it.x += dx; it.y += (it.ty - it.y) * k; it.s += (it.bs - it.s) * k; if (abs(it.tx - it.x) < 4) it.born = 0;
+      }
+      if (beltV < 2) beltV = 0;
+      for (const it of items) if (it.st === 'belt' && it.x < W + 180) drawItem(g, it, dt);
+      for (const it of items) if (it.st === 'snap') {
+        it.tt += dt * 6; const t = min(1, it.tt), e = ease(t); it.x = lerp(it.fx, sx(it.sl.p), e); it.y = lerp(it.fy, sy(it.sl.p), e); it.s = lerp(it.fs, S0, e) * (1 + sin(t * PI) * .1); drawItem(g, it, dt);
+        if (t >= 1) { it.st = 'done'; it.sl.show = 1; Z.clank(placed++); Z.weld(); const bx = it.x, by = it.y; burst(bx, by, 16, { sp: 340, cols: [it.p.col, W0, Y] }); arm.busy = .56; arm.tx = bx; arm.ty = by; if (slots.every(q => q.full && q.show)) finishBuild(); else if (placed === floor(slots.length / 2) && lv > 2) Kit.praise(); }
+      }
+      for (const [id, it] of hold) {
+        const f = ptr.get(id); if (!f) { hold.delete(id); it.st = 'belt'; continue; } it.lift = min(1, (it.lift || 0) + dt * 7);
+        const L = liftOf(it), k = 1 - Math.exp(-dt * 30); it.x += (f.x - it.x) * k; it.y += (f.y - L * it.lift - it.y) * k; it.s += (S0 * 1.04 - it.s) * k;
+        if (f.moved > 12) { let near = null; for (const q of freeSlot(it)) if (hypot(it.x - sx(q.p), it.y - sy(q.p)) < 90) near = q; if (near && okRot(it)) { near.glow = max(near.glow, .06); if (hypot(it.x - sx(near.p), it.y - sy(near.p)) < 16) { snap(it, near); continue; } } if (it.miss > 1) for (const q of freeSlot(it)) q.glow = max(q.glow, .06); }
+drawItem(g, it, dt);
+      }
+      // 示范小手
+      if (!done && !hold.size && idle > 6) {
+        const it = items.find(i => i.st === 'belt' && i.vis && !i.extra && !i.born), sl = it && freeSlot(it)[0];
+        if (sl) { const c = (idle - 6) % 2.6, t = clamp((c - .5) / 1.2, 0, 1), a = min(1, c * 4, (2.6 - c) * 3); if (!okRot(it)) hand(g, it.x + 10, it.y + 6, c % .9 < .3 ? 1 : 0, a); else { const e = smooth(t), x = lerp(it.x, sx(sl.p), e), y = lerp(it.y, sy(sl.p), e); if (t > 0) { g.save(); g.globalAlpha = .55 * a; g.translate(x, y); g.rotate(it.p.r * PI / 180); { const k = lerp(it.bs, S0, e); g.scale(k, k); } spr(g, it.p, q); g.restore(); } sl.glow = max(sl.glow, .05); hand(g, x + 6, y + 14, t > 0 && t < 1 ? 1 : 0, a); } }
+        if (!s.hinted && idle > 6.2) { s.hinted = 1; if (lv) say(it && !okRot(it) ? '点一点，零件会转哦！' : '把零件拖到图纸上！'); }
+      } else if (idle < 5) s.hinted = 0;
+      if (done) { done += dt; if (done > 2.9) go('drive', { lv }); }
+      // 进度小圆点
+      const n = slots.length, gx = min(20, s.pan.w * .7 / n), y0 = s.pan.y + 22; for (let i = 0; i < n; i++) disc(g, i < placed ? R : al(PLUM, .16), W / 2 + (i - (n - 1) / 2) * gx, y0, 4.5);
+      if (s.intro > 0) s.intro -= dt; else if (s.intro !== undefined) { s.intro = undefined; say(v.say); }
+    },
+    intro: .7,
+    down(p) {
+      if (done) { if (done > .9) { hornOf(v); done = max(done, 2); } return; }
+      let best = null, bd = 1e9; for (const it of items) if (it.st === 'belt' && it.vis) { const tilt = it.rot % 180 !== 0, hw = max(48, (tilt ? it.p.bh : it.p.bw) * it.s / 2 + 12), hh = max(48, (tilt ? it.p.bw : it.p.bh) * it.s / 2 + 16), dx = abs(p.x - it.x), dy = abs(p.y - it.y), d = hypot(dx, dy); if (dx < hw && dy < hh && d < bd) { bd = d; best = it; } }
+      if (best) { best.st = 'held'; best.lift = 0; best.sq = 1; best.born = 0; hold.set(p.id, best); idle = 0; Kit.sfx.pop(); return; }
+      idle = min(idle, 3);
+      for (const [x, y, r] of s.gears) if (hypot(p.x - x, p.y - y) < r + 14) { gk = 1; Z.ratchet(); return; }
+      for (const [x, y] of s.chim) if (abs(p.x - x) < 46 && p.y > y - 40 && p.y < s.by) { for (let i = 0; i < 4; i++) puff(x, y - 14, { r: 14 + i * 3, c: pick([W0, S, Y]) }); Kit.tone({ freq: 392, d: .3, v: .12, type: 'triangle' }); return; }
+      if (hypot(p.x - arm.x, p.y - arm.y) < 80) { arm.busy = .5; arm.tx = p.x - 60; arm.ty = p.y + 50; Z.weld(); return; }
+      for (const q of slots) if (!q.full && abs(p.x - sx(q.p)) < q.p.bw * S0 / 2 && abs(p.y - sy(q.p)) < q.p.bh * S0 / 2) { q.glow = .8; for (const it of items) if (it.key === q.p.key && it.vis && it.st === 'belt') it.sq = 1.6; }
+      Kit.sfx.tap(); burst(p.x, p.y, 7);
+    },
+    up(p, cancel) {
+      const it = hold.get(p.id); if (!it) return; hold.delete(p.id);
+      if (!cancel && p.moved < 14) { it.st = 'belt'; it.sq = 1; if (v.rot && it.sym > 1) { it.rot += 90; Kit.tone({ freq: 440, to: 660, d: .1, v: .2, type: 'triangle' }); pack(); } else { say(it.p.wh ? '圆圆的轮子！' : SHAPE_SAY[it.p.k] + '！'); for (const q of freeSlot(it)) q.glow = 1.4; } return; }
+      release(it, cancel);
+    },
+  };
+  const liftOf = it => 34 + min(56, (it.p.bh * S0) / 2 * .8); s.liftOf = liftOf;
+  function drawItem(g, it, dt) {
+    it.sq = max(0, it.sq - dt * 4); it.shake = max(0, (it.shake || 0) - dt * 2.2); it.ra += (it.rot - it.ra) * (1 - Math.exp(-dt * 16)); const k = 1 + sin(min(1, it.sq) * PI) * .16;
+    const up = it.st === 'held' ? 1 : it.st === 'snap' ? 1 - min(1, it.tt) : 0, q = S0 * DPR(), a = (it.p.r + it.ra) * PI / 180, x = it.x + sin(it.shake * 26) * it.shake * 9;
+    g.save(); g.globalAlpha = .42 - up * .12; g.translate(x + 7 + up * 24, it.y + 9 + up * 34); g.rotate(a); g.scale(it.s * k, it.s * k); blit(g, partShadow(it.p, q)); g.restore();
+    g.save(); g.translate(x, it.y); g.rotate(a); g.scale(it.s * k, it.s * k); spr(g, it.p, q); g.restore();
+    if (v.rot && it.st === 'belt' && it.sym > 1 && it.vis && !it.born) { const y = s.by + s.bh - 60, x = it.x; g.strokeStyle = g.fillStyle = al(PLUM, .6); g.lineWidth = 2.2; g.lineCap = 'round'; arc(g, x, y, 8, -PI * .1, PI * 1.35); poly(g, g.fillStyle, x + 3, y - 6, x + 13, y - 6, x + 9, y + 2); }
+  }
+  function finishBuild() {
+    done = .001; for (const q of slots) q.glow = 0; items.filter(i => i.extra).forEach(i => { i.tx = -300; i.vis = false; }); save.stars[v.id] = max(save.stars[v.id] | 0, 1); persist();
+    setTimeout(() => { if (scene !== s) return; Kit.sfx.win(); Kit.confetti(W / 2, H * .3, { n: 60, colors: [R, Y, P, W0, S] }); say(v.name + (v.kind === 'fly' || v.kind === 'rocket' ? '造好啦！起飞！' : '造好啦！去试车！')); }, 350); setTimeout(() => scene === s && hornOf(v), 1500);
+  }
+  return s;
+};
+const at2 = (g, p) => { g.translate(p.x, p.y); g.rotate(p.r * PI / 180); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); };
+// 压进纸里的凹槽：填色 + 左上方向的内阴影 + 右下受光边
+function deboss(bw, bh, q, draw, col) {
+  const A = sprite(bw, bh, q, g => { g.fillStyle = col; draw(g); }), inv = sprite(bw + 80, bh + 80, q, g => { g.fillStyle = '#000'; g.fillRect(-bw, -bh, bw * 2, bh * 2); g.globalCompositeOperation = 'destination-out'; g.drawImage(A, -bw / 2, -bh / 2, bw, bh); });
+  return sprite(bw, bh, q, g => { g.drawImage(A, -bw / 2, -bh / 2, bw, bh); g.globalCompositeOperation = 'source-atop'; onlyShadow(g, q, 9, 'rgba(88,40,70,.6)', 5, 7, g => blit(g, inv)); onlyShadow(g, q, 2, 'rgba(255,248,230,.9)', -1.4, -1.8, g => blit(g, inv)); });
+}
+const armG = {};
+function drawArm(g, bx, by, tx, ty, L, hot) {
+  const dx = tx - bx, dy = ty - by, d = clamp(hypot(dx, dy), 20, L * 2 - 4), a = atan2(dy, dx), b = Math.acos(clamp(d / 2 / L, -1, 1)), a1 = a - b, ex = bx + cos(a1) * L, ey = by + sin(a1) * L, a2 = atan2(ty - ey, tx - ex);
+  const link = (k, l, w0, w1, c) => armG[k + round(l)] ||= sprite(l + 60, 60, DPR(), g => { g.beginPath(); g.arc(-l / 2, 0, w0, PI / 2, PI * 1.5); g.lineTo(l / 2, -w1); g.arc(l / 2, 0, w1, -PI / 2, PI / 2); g.closePath(); g.fillStyle = lin(g, 0, -w0, 0, w0, mix(c, '#FFF6E0', .4), c, mix(c, PLUM, .3)); g.fill(); g.save(); g.clip(); shade(g, l + 40, w0 * 2, .35, .2); g.restore(); box(g, 'rgba(70,30,60,.16)', 0, 0, l * .62, w1 * .7, w1 * .35); });
+  const A = link('a', L, 15, 11, '#F1E3CB'), l2 = hypot(tx - ex, ty - ey), Bk = link('b', L, 11, 7, R);
+  for (const sh of [1, 0]) { g.save(); if (sh) { g.globalAlpha = .2; g.translate(16, 22); } const im = (s, x, y, r, kx = 1) => { g.save(); g.translate(x, y); g.rotate(r); g.scale(kx, 1); if (sh) { box(g, PLUM, 0, 0, s.bw - 44, 20, 10); } else blit(g, s); g.restore(); }; if (!sh) box(g, mix('#F1E3CB', PLUM, .35), bx, by, 74, 18, 6); im(A, (bx + ex) / 2, (by + ey) / 2, a1); im(Bk, (ex + tx) / 2, (ey + ty) / 2, a2, l2 / L); if (!sh) { for (const [x, y, r] of [[bx, by, 9], [ex, ey, 10], [tx, ty, 9]]) { disc(g, 'rgba(70,30,60,.3)', x + 1.5, y + 2, r + 1); disc(g, '#E2B055', x, y, r); disc(g, '#FFF0CC', x - r * .25, y - r * .3, r * .3); } poly(g, '#5B4A5C', tx - 8, ty + 7, tx + 8, ty + 7, tx + 3, ty + 24, tx - 3, ty + 24); } g.restore(); }
+  if (hot) { g.save(); g.globalCompositeOperation = 'lighter'; const r = 70 + random() * 40; g.fillStyle = rad(g, tx, ty + 26, 2, r, 'rgba(255,244,210,1)', 'rgba(255,190,100,.4)', 'rgba(255,150,80,0)'); g.fillRect(tx - r, ty + 26 - r, r * 2, r * 2); g.restore(); }
+}
+
+// ───────────────────────── 赛道 ─────────────────────────
+const STEP = 8;
+class Track {
+  constructor(seed = 1) { this.h = []; this.y = 0; this.e = []; this.dots = []; this.seed = seed; this.water = []; }
+  get x() { return this.h.length * STEP; }
+  add(len, f) { const n = round(len / STEP), y0 = this.y; for (let i = 1; i <= n; i++) this.h.push(y0 + f(i / n)); this.y = this.h.at(-1); return this; }
+  at(x) { const i = clamp(x / STEP, 0, this.h.length - 1.001), k = i | 0; return this.h[k] + (this.h[k + 1] - this.h[k]) * (i - k); }
+  dot(x, y) { this.dots.push({ x, y, on: 1 }); }
+  row(x0, x1, n, up = 70) { for (let i = 0; i < n; i++) { const x = lerp(x0, x1, n > 1 ? i / (n - 1) : 0); this.dot(x, this.at(x) - up); } }
+  seg(k, rail) {
+    const x = this.x, r = hash(this.seed += 1.7);
+    if (k === 'flat') { this.add(460, () => 0); this.row(x + 200, x + 420, 3); }
+    else if (k === 'dots') { this.add(620, t => sin(t * TAU) * 14); this.row(x + 60, x + 580, 6); }
+    else if (k === 'hill') { const h = rail ? 70 : 100 + r * 30; this.add(rail ? 760 : 640, t => -h * (1 - cos(t * TAU)) / 2); this.row(x + 120, x + 540, 5); this.add(120, () => 0); }
+    else if (k === 'bumps') { this.add(80, () => 0); this.add(520, t => -20 * abs(sin(t * PI * 5)) ** 1.4); this.row(x + 130, x + 550, 5); this.add(120, () => 0); }
+    else if (k === 'jump') { this.add(120, () => 0); this.add(300, t => -104 * t * t); const lip = this.x, y = this.y; this.add(56, t => 84 * smooth(t)); this.add(340, t => 0); this.add(160, t => 20 * smooth(t)); for (let i = 0; i < 5; i++) { const t = i / 4; this.dot(lip + 10 + t * 320, y - 70 - sin(t * PI) * 84 + t * 56); } this.e.push({ k: 'kick', x: lip, y }); this.e.push({ k: 'cars', x: lip + 170, y: this.at(lip + 170), hit: 0 }); this.add(160, () => 0); }
+    else if (k === 'spring') { this.add(620, () => 0); const px = x + 170; this.e.push({ k: 'spring', x: px, y: this.at(px), t: 0 }); for (let i = 0; i < 5; i++) { const t = i / 4; this.dot(px + 40 + t * 270, this.y - 110 - sin(t * PI) * 90); } this.stack(px + 190, 'pins'); this.add(260, () => 0); }
+    else if (k === 'water') { this.add(100, () => 0); const a = this.x; this.add(460, t => 54 * sin(t * PI) ** 1.2); this.water.push({ x0: a + 30, x1: a + 430, y: this.y + 22 }); this.row(a + 60, a + 400, 4, 90); this.add(140, () => 0); }
+    else if (k === 'seesaw') { this.add(760, () => 0); const px = x + 360, L = 170, h = 44; this.e.push({ k: 'saw', x: px, y: this.y - h, L, m: Math.tan(Math.asin(h / L)), a: -Math.tan(Math.asin(h / L)), v: 0, y0: this.y }); for (let i = 0; i < 5; i++) this.dot(px - 130 + i * 65, this.y - 104); }
+    else if (k === 'wall') { this.add(640, () => 0); this.stack(x + 330, ['wall', 'pyramid', 'castle'][floor(r * 3)]); this.row(x + 60, x + 240, 3); this.row(x + 440, x + 600, 3); }
+    else if (k === 'tunnel') { this.add(760, () => 0); this.e.push({ k: 'tunnel', x: x + 130, w: 480, y: this.y }); this.row(x + 180, x + 580, 6); }
+    else if (k === 'stairs') { this.add(260, t => -110 * smooth(t)); for (let i = 0; i < 5; i++) { this.add(72, () => 0); this.add(24, t => 22 * smooth(t)); } this.add(160, () => 0); }
+    else if (k === 'gate') { this.add(420, () => 0); this.e.push({ k: 'gate', x: x + 220, y: this.y, hit: 0 }); }
+    // 路边的小动物和树
+    const L = this.x - x; if (k !== 'tunnel') { const ax = x + (['flat', 'dots', 'hill', 'bumps', 'stairs'].includes(k) ? L * (.2 + hash(this.seed + 3) * .6) : 46); this.e.push({ k: 'pal', t: floor(hash(this.seed + 5) * 4), x: ax, y: this.at(ax), hop: 0 }); }
+    return this;
+  }
+  stack(x, type) {
+    const y = this.at(x), b = []; const put = (cx, cy, w, h, sh, c) => b.push({ x: x + cx, y: y - cy - h / 2, w, h, sh, c, vx: 0, vy: 0, a: 0, va: 0, on: 0 }); const cs = [R, Y, B, W0, P, TAN];
+    if (type === 'wall') for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) put(c * 44 - 22 + (r % 2 ? 6 : -6), r * 40, 42, 38, 'rect', cs[(r * 2 + c * 3) % 6]);
+    if (type === 'pyramid') { for (let r = 0; r < 3; r++) for (let c = 0; c < 3 - r; c++) put((c - (2 - r) / 2) * 46, r * 40, 44, 38, 'rect', cs[(r + c * 2) % 6]); put(0, 120, 48, 40, 'tri', R); }
+    if (type === 'castle') { for (const q of [-46, 46]) { put(q, 0, 40, 46, 'rect', Y); put(q, 48, 40, 46, 'rect', B); put(q, 96, 48, 38, 'tri', R); } put(0, 0, 48, 34, 'rect', W0); put(0, 36, 48, 34, 'semi', P); }
+    if (type === 'pins') for (let i = 0; i < 3; i++) put(i * 34 - 34, 0, 24, 54, 'pin', W0);
+    this.e.push({ k: 'stack', x, y, b, hit: 0 });
+  }
+}
+
+// 稳定的小车物理：底盘是一个刚体，轮子沿垂直方向带悬挂；
+// 轮子圆心的高度由“轮廓点贴住地面”算出来，所以方轮、三角轮真的会一颠一颠
+class Car {
+  constructor(v, scale, x, track) {
+    this.v = v; this.S = scale; this.tr = track; const ws = v.wheels.length ? v.wheels : v.parts.slice(0, 0);
+    this.w = (v.hw ? v.hw.map(([x, r]) => ({ x, y: -r, w: r * 2 })) : ws).map(p => { const t = p.wt && WHEELS[p.wt]; const R0 = (t ? p.R : p.w / 2) * scale; return { lx: p.x * scale, ly: p.y * scale, R: R0, r: R0 * (t ? t.r : 1), T: t && !t.round ? t : null, phi: 0, e: 0, om: 0, on: 0, face: 0 }; });
+    const xs = this.w.map(w => w.lx), mx = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0; this.comx = mx; this.comy = -64 * scale; for (const w of this.w) { w.lx -= this.comx; w.ly -= this.comy; }
+    const rm = max(20, ...this.w.map(w => w.R)); this.hl = v.x0 * scale - this.comx; this.hr = v.x1 * scale - this.comx; this.ht = v.y0 * scale - this.comy; this.hb = -this.comy - rm * .62;
+    const L = this.hr - this.hl; this.I = (L * L + 90 * 90) / 10; this.x = x; this.y = 0; this.vx = this.vy = this.a = this.va = 0; this.air = 0; this.flip = 0; this.right = 0; this.gas = 0; this.stuck = 0; this.water = 0;
+    const d = v.deco || [], has = t => d.filter(q => q.t === t).length; this.power = 1 + .35 * min(2, has('boost')); this.grav = max(.4, 1 - .22 * has('balloon') - .16 * has('prop') - .1 * has('wing')); this.vmax = 400 * (v.fast || 1) * (v.slow || 1) * this.power;
+    this.y = this.ground(this.x) - rm - 4 + (this.w[0] ? -this.w[0].ly : 0); this.saws = track.e.filter(e => e.k === 'saw');
+  }
+  ground(x) { let y = this.tr.at(x); for (const s of this.saws || []) if (abs(x - s.x) < s.L) y = min(y, s.y + (x - s.x) * s.a); return y; }
+  // 轮子圆心最低能到哪
+  rest(w, x, phi) {
+    let m = 1e9; if (!w.T) { for (let i = -6; i <= 6; i++) { const a = i * PI / 13, dx = sin(a) * w.R, y = this.ground(x + dx) - cos(a) * w.R; if (y < m) m = y; } return m; }
+    const c = cos(phi), s = sin(phi), P = w.T.pts; for (let i = 0; i < P.length; i++) { const px = P[i][0] * w.R, py = P[i][1] * w.R, dy = px * s + py * c; if (dy < 0) continue; const y = this.ground(x + px * c - py * s) - dy; if (y < m) m = y; } return m;
+  }
+  step(dt, ev) {
+    if (this.right > 0) { // 翻车：跳起来自己扶正
+      this.right -= dt; const k = 1 - Math.exp(-dt * 9); this.a -= this.a * k; this.va = 0; this.vx *= .98; this.y += (this.rgy - this.y) * k; this.x += this.vx * dt; this.vy = 0; return;
+    }
+    const G = 1450, n = this.w.length, DROOP = 13, k = G / (n * DROOP), c = 2 * sqrt(n * k) * .52 / n, ca = cos(this.a), sa = sin(this.a); let fx = 0, fy = G * this.grav, tq = 0, on = 0;
+    const boost = 1 + min(2.5, this.stuck * 1.2);
+    for (const w of this.w) {
+      const lx = w.lx, ly = w.ly + DROOP, rx = lx * ca - ly * sa, ry = lx * sa + ly * ca, cx = this.x + rx, cy = this.y + ry, y0 = this.rest(w, cx, w.phi), pen = cy - y0; w.on = 0;
+      if (pen > 0) {
+        on++; w.on = 1; const d = 3, st = clamp((this.rest(w, cx + d, w.phi) - this.rest(w, cx - d, w.phi)) / (2 * d), -1.6, 1.6); let s = st; if (w.T) { const dp = .03; s = clamp(st + (this.rest(w, cx, w.phi + dp) - this.rest(w, cx, w.phi - dp)) / (2 * dp) / w.r * .75, -1.3, 1.3); }
+        const q = 1 / sqrt(1 + s * s), nx = s * q, ny = -q, vx = this.vx - this.va * ry, vy = this.vy + this.va * rx, vn = vx * nx + vy * ny, pn = pen * q; let F = k * pn - c * vn; if (pn > DROOP * 2) F += (pn - DROOP * 2) * 900 - max(-900, min(0, vn)) * 22; F = clamp(F, 0, 9000);
+        const q2 = 1 / sqrt(1 + st * st), tx = q2, ty = st * q2, vt = vx * tx + vy * ty; let D = 0;
+        if (this.gas) { D = 1050 * this.power * boost * this.gas * (1 - vt / this.vmax); if (st < 0) D += G * -st * q2 * .7; if (vt > this.vmax) D = -(vt - this.vmax) * 1.5; } else D = vt > 0 ? -vt * .42 - 14 : -vt * 5; D /= n;
+        const X = nx * F + tx * D, Yy = ny * F + ty * D; fx += X; fy += Yy; tq += rx * (ny * F) - ry * (nx * F) + (rx * ty * D - ry * .25 * tx * D);
+        w.om = vt / w.r; w.e = DROOP - pen; w.e = clamp(w.e, -DROOP * 1.7, DROOP);
+        for (const z of this.saws) if (abs(cx - z.x) < z.L && y0 + w.R + 6 > z.y + (cx - z.x) * z.a - 4) z.tq = (z.tq || 0) + F * (cx - z.x);
+        if (w.T) { const f = floor(w.phi / TAU * w.T.faces + (w.T.faces === 4 ? .5 : .5)); if (f !== w.face) { w.face = f; if (abs(vt) > 30) ev?.('clonk', w.T.soft ? .4 : 1); } }
+      } else { w.e += (DROOP - w.e) * min(1, dt * 14); w.om += ((this.gas ? this.vmax * 1.3 / w.r : w.om * .99) - w.om) * dt * 3; }
+      w.phi += w.om * dt;
+    }
+    for (const w of this.w) if (w.on) w.pe = w.e;
+    if (!on) { this.air += dt; const tg = clamp(atan2(this.vy, max(120, this.vx)) * .5, -.4, .5); tq += (-(this.a - tg) * 16 - this.va * 5) * this.I; if (this.gas) fx += 60; } else { if (this.air > .28) ev?.('land', this.air); this.air = 0; tq -= this.va * 2.2 * this.I; if (abs(this.a) > .75) tq -= (abs(this.a) - .75) * Math.sign(this.a) * 60 * this.I; }
+    // 车身碰地
+    let hits = 0; for (let i = 0; i < 6; i++) { const lx = i % 3 === 0 ? this.hl : i % 3 === 1 ? this.hr : (this.hl + this.hr) / 2, ly = i < 3 ? this.hb : this.ht, rx = lx * ca - ly * sa, ry = lx * sa + ly * ca, x = this.x + rx, pen = this.y + ry - this.tr.at(x); if (pen > 0) { hits++; const s = clamp((this.tr.at(x + 6) - this.tr.at(x - 6)) / 12, -1.2, 1.2), q = 1 / sqrt(1 + s * s), vn = (this.vx - this.va * ry) * s * q - (this.vy + this.va * rx) * q, F = clamp(pen * 700 - vn * 14, 0, 7000); fx += s * q * F; fy -= q * F; tq += rx * -q * F - ry * s * q * F; } }
+    this.vx += fx * dt; this.vy += fy * dt; this.va += tq / this.I * dt; this.va = clamp(this.va, -7, 7); this.vx = clamp(this.vx, -160, 900); this.vy = clamp(this.vy, -1000, 1100);
+    if (this.x < 140 && this.vx < 0) this.vx = 0; this.x += this.vx * dt; this.y += this.vy * dt; this.a += this.va * dt;
+    // 兜底：绝不穿到地下
+    const gy = this.tr.at(this.x), low = gy - (-this.comy) * .45; if (this.y > low) { this.y = low; if (this.vy > 0) this.vy *= -.1; }
+    if (abs(this.a) > 1.15 && (on || hits)) { this.flip += dt; if (this.flip > .45) { this.flip = 0; this.right = .7; this.a = ((this.a + PI) % TAU + TAU) % TAU - PI; this.rgy = gy + this.comy - 60; ev?.('flip'); } } else this.flip = 0;
+    if (this.gas && this.vx < 26) this.stuck += dt; else this.stuck = max(0, this.stuck - dt * 2);
+  }
+}
+
+// 每个主题先定天光和影子色，远景一层层往天光里化
+const mkTheme = (top, mid, bot, sun, land, ground, deep, o = {}) => ({ top, mid, bot, sun, far: mix(land, bot, .74), md: mix(land, bot, .46), near: mix(land, bot, .16), land, ground, deep, sh: mix(deep, '#1E0E2A', .4), lit: mix(bot, '#FFF6E0', .5), cast: ['rgba(255,214,150,.16)', 'rgba(76,30,84,.22)'], ...o });
+const THEMES = [
+  mkTheme('#E79A7E', '#F3BE93', '#FBE3BC', '#FFF6DF', '#8E4E67', '#6B3E5E', '#3A2145'),
+  mkTheme('#5E9FA3', '#9CC7BC', '#E9EBCF', '#FFFBE6', '#3F7680', '#2F5D6B', '#173343', { cast: ['rgba(240,250,210,.14)', 'rgba(18,54,74,.24)'] }),
+  mkTheme('#E08F45', '#F0B764', '#FBE2A2', '#FFFAE0', '#9C5335', '#7A3E36', '#43212F', { cast: ['rgba(255,220,130,.18)', 'rgba(110,36,48,.22)'] }),
+  mkTheme('#15193F', '#303A6E', '#7A6E9E', '#FCEFD2', '#2C2F63', '#2A3266', '#11143A', { night: 1, lit: '#B9B4E0', cast: ['rgba(160,150,240,.12)', 'rgba(12,10,46,.4)'] }),
+  mkTheme('#A56A97', '#E09A9C', '#F9D3B8', '#FFF1DC', '#74466F', '#57365F', '#2C1B40', { cast: ['rgba(255,190,170,.16)', 'rgba(60,24,88,.24)'] }),
+];
+// 静止的天空：渐变、太阳和光晕、星星、薄云
+function skyLayer(th, s) {
+  const n = min(W, H), R0 = n * .1, [ux, uy] = [[.7, .3], [.3, .24], [.6, .32], [.77, .22], [.36, .28]][THEMES.indexOf(th)], sx = W * ux, sy = H * uy; s.sun = [sx, sy, R0 * 1.5];
+  return layer(W, H, g => {
+    g.fillStyle = lin(g, 0, 0, 0, H * .78, th.top, th.mid, th.bot); g.fillRect(0, 0, W, H); if (th.night) for (let i = 0; i < 90; i++) disc(g, `rgba(255,244,220,${.25 + hash(i + 9) * .6})`, hash(i) * W, hash(i + 50) ** 1.5 * H * .6, .7 + 1.1 * hash(i + 7));
+    g.fillStyle = rad(g, sx, sy, R0 * .8, n * .75, al(th.sun, th.night ? .34 : .75), al(th.sun, .16), al(th.sun, 0)); g.fillRect(0, 0, W, H); g.fillStyle = lin(g, sx, sy - R0, sx, sy + R0, th.sun, mix(th.sun, th.bot, .35)); g.beginPath(); g.arc(sx, sy, R0, 0, TAU); g.fill();
+    if (th.night) { disc(g, 'rgba(120,100,150,.16)', sx - R0 * .3, sy - R0 * .2, R0 * .2); disc(g, 'rgba(120,100,150,.14)', sx + R0 * .35, sy + R0 * .25, R0 * .28); }
+    for (let i = 0; i < 6; i++) { const x = hash(i * 3) * W, y = H * (.12 + hash(i * 5) * .4), w = n * (.2 + hash(i) * .3); g.fillStyle = lin(g, x - w, 0, x + w, 0, al(th.lit, 0), al(th.lit, .28), al(th.lit, 0)); g.beginPath(); g.ellipse(x, y, w, n * .008 + hash(i + 2) * n * .008, 0, 0, TAU); g.fill(); }
+    g.save(); g.translate(W / 2, H / 2); shade(g, W, H, .12); g.restore();
+  });
+}
+const ridge = (x, k) => sin(x * .0021 + k * 5) * .5 + sin(x * .0052 + k * 9) * .28 + sin(x * .0123 + k * 2) * .1;
+// 一棵树、一座厂房：一半受光一半背光，颜色由层次给
+function prop(g, h, x, y, k, c, lit) {
+  const d = mix(c, lit, .16); g.save(); g.translate(x, y); g.scale(k, k);
+  if (h < .26) { box(g, c, 0, -20, 4, 44); disc(g, c, 0, -66, 30); g.fillStyle = d; g.beginPath(); g.arc(0, -66, 30, PI * .75, PI * 1.75); g.fill(); }
+  else if (h < .5) { box(g, c, 0, -8, 5, 24); poly(g, c, -24, -14, 0, -124, 24, -14); poly(g, d, -24, -14, 0, -124, 0, -14); }
+  else if (h < .66) { g.fillStyle = c; g.beginPath(); g.ellipse(0, -52, 15, 52, 0, 0, TAU); g.fill(); g.fillStyle = d; g.beginPath(); g.ellipse(0, -52, 15, 52, 0, PI / 2, PI * 1.5); g.fill(); }
+  else if (h < .82) { box(g, c, 0, -34, 92, 76); for (let i = 0; i < 3; i++) { poly(g, c, -46 + i * 30.7, -70, -46 + i * 30.7, -98, -15.3 + i * 30.7, -70); } poly(g, d, -46, 4, -46, -72, -30, -72, -30, 4); poly(g, c, 26, -60, 38, -60, 42, 0, 22, 0); poly(g, c, 27, -156, 37, -156, 42, -40, 22, -40); g.fillStyle = lit; g.globalAlpha = .5; for (let i = 0; i < 4; i++) g.fillRect(-24 + i * 14, -46, 7, 11); g.globalAlpha = 1; }
+  else { box(g, c, 0, -40, 40, 88); poly(g, c, -26, -82, 0, -116, 26, -82); poly(g, d, -20, 4, -20, -82, -8, -82, -8, 4); g.fillStyle = lit; g.globalAlpha = .55; g.fillRect(2, -66, 8, 12); g.fillRect(2, -40, 8, 12); g.globalAlpha = 1; } g.restore();
+}
+function drawSky(g, th, cx, cy, z, s) {
+  g.drawImage(s.sky, 0, 0, W, H); if (s.sunK > 0) { const [x, y, r] = s.sun; g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = s.sunK * .7; g.fillStyle = rad(g, x, y, r * .3, r * 3.4, al(th.sun, .8), al(th.sun, 0)); g.fillRect(x - r * 4, y - r * 4, r * 8, r * 8); g.restore(); }
+  const n = min(W, H);
+  for (let L = 0; L < 3; L++) {
+    const f = [.07, .18, .4][L], c = [th.far, th.md, th.near][L], base = H * [.55, .635, .72][L] - cy * z * [.1, .24, .46][L], amp = n * [.25, .13, .05][L], off = cx * z * f, k = [.62, 1, 2][L];
+    g.fillStyle = s['g' + L] ||= 0; const top = base - amp * 1.2; g.fillStyle = lin(g, 0, top, 0, base + n * .24, c, mix(c, th.bot, .62)); g.beginPath(); g.moveTo(-10, H); for (let x = -10; x <= W + 20; x += 20) g.lineTo(x, base - amp * ridge((x + off) * k, L + 1)); g.lineTo(W + 20, H); g.fill();
+    if (L) { const sp0 = L === 1 ? 118 : 250, i0 = floor(off / sp0) - 1; for (let i = i0; i < i0 + W / sp0 + 3; i++) { const h = hash(i * 7.7 + L * 3), h2 = hash(i * 2.3 + L); if (h2 < .3) continue; const wx = i * sp0 + h2 * sp0 * .6, x = wx - off; prop(g, h, x, base - amp * ridge(wx * k, L + 1) + 3, (L === 1 ? .34 : .8) * n / 820 * (.8 + h2 * .4), mix(c, th.land, L === 1 ? .22 : .2), th.lit); } }
+  }
+}
+const PALS = ['cow', 'sheep', 'duck', 'cat'];
+const palS = {};
+const palShape = [
+  g => { for (const x of [-26, -15, 17, 27]) box(g, '#D9C7B4', x, -10, 6, 22, 2); g.fillStyle = W0; g.beginPath(); g.moveTo(-36, -52); g.quadraticCurveTo(0, -60, 34, -54); g.quadraticCurveTo(42, -36, 32, -18); g.lineTo(-32, -18); g.quadraticCurveTo(-42, -34, -36, -52); g.fill(); g.fillStyle = '#5A4350'; g.beginPath(); g.ellipse(-14, -44, 13, 9, .3, 0, TAU); g.fill(); g.beginPath(); g.ellipse(14, -28, 10, 7, -.3, 0, TAU); g.fill(); line(g, W0, 3, -37, -50, -43, -26); g.fillStyle = W0; g.beginPath(); g.moveTo(28, -58); g.lineTo(48, -72); g.quadraticCurveTo(62, -66, 62, -50); g.quadraticCurveTo(54, -40, 44, -44); g.fill(); g.fillStyle = P; g.beginPath(); g.ellipse(57, -50, 7, 8, .2, 0, TAU); g.fill(); line(g, '#8A7468', 3, 44, -70, 41, -79); line(g, '#8A7468', 3, 50, -71, 52, -80); disc(g, K, 48, -60, 1.9); },
+  g => { for (const x of [-16, -8, 10, 18]) box(g, '#5A4350', x, -8, 5, 18, 2); g.fillStyle = W0; for (const [x, y, r] of [[-20, -30, 15], [-6, -40, 17], [14, -38, 16], [22, -26, 13], [0, -24, 18]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); } g.fillStyle = '#5A4350'; g.beginPath(); g.ellipse(36, -42, 9, 12, -.35, 0, TAU); g.fill(); g.beginPath(); g.ellipse(27, -48, 7, 3.4, .5, 0, TAU); g.fill(); disc(g, W0, 38, -45, 1.7); },
+  g => { g.fillStyle = Y; g.beginPath(); g.moveTo(-42, -40); g.quadraticCurveTo(-20, -30, 6, -34); g.quadraticCurveTo(8, -46, 8, -54); g.arc(20, -54, 13, PI, PI * 2.2); g.quadraticCurveTo(32, -36, 26, -18); g.quadraticCurveTo(10, 2, -12, 0); g.quadraticCurveTo(-38, -4, -42, -40); g.fill(); g.fillStyle = mix(Y, PLUM, .25); g.beginPath(); g.moveTo(-24, -26); g.quadraticCurveTo(-8, -4, 14, -24); g.quadraticCurveTo(-4, -20, -24, -26); g.fill(); poly(g, R, 31, -58, 47, -53, 31, -49); disc(g, K, 23, -58, 2.1); },
+  g => { g.fillStyle = '#4A3A50'; g.beginPath(); g.moveTo(-20, 0); g.quadraticCurveTo(-24, -34, -4, -46); g.lineTo(-6, -72); g.lineTo(3, -64); g.lineTo(13, -64); g.lineTo(22, -72); g.quadraticCurveTo(26, -52, 16, -44); g.quadraticCurveTo(24, -20, 18, 0); g.fill(); g.strokeStyle = '#4A3A50'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(-18, -4); g.quadraticCurveTo(-42, -4, -38, -26); g.stroke(); disc(g, '#F3CF7A', 4, -56, 2.4); disc(g, '#F3CF7A', 14, -56, 2.4); },
+];
+function pal(g, t) { blit(g, palS[t] ||= sprite(140, 180, 2.2, g => { palShape[t](g); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, -20, -80, 20, 0, 'rgba(255,226,180,.24)', 'rgba(90,40,80,.04)', 'rgba(74,30,70,.42)'); g.fillRect(-90, -110, 180, 200); g.drawImage(stip, -50, -80, 100, 90); })); }
+function palShadow(g, t, x, y, op) { const s = palS['s' + t] ||= sprite(140, 180, 1, g => { pal(g, t); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#2E1838'; g.fillRect(-90, -110, 180, 200); }); g.save(); g.globalAlpha = op; g.translate(x, y); g.transform(1, 0, -.95, -.34, 0, 0); blit(g, s); g.restore(); }
+const blkS = {};
+function drawStackBlock(g, b) {
+  const s = blkS[b.sh + b.c + b.w] ||= sprite(b.w + 4, b.h + 4, 2, g => { const w = b.w, h = b.h; if (b.sh === 'pin') { g.beginPath(); g.moveTo(-8, h / 2); g.quadraticCurveTo(-16, 6, -6, -10); g.arc(0, -h / 2 + 9, 8.5, PI * .8, PI * 2.2); g.quadraticCurveTo(16, 6, 8, h / 2); g.closePath(); g.fillStyle = b.c; g.fill(); g.clip(); box(g, R, 0, -9, 30, 4); g.fillStyle = lin(g, -12, 0, 12, 0, 'rgba(90,40,80,0)', 'rgba(90,40,80,.4)'); g.fillRect(-20, -40, 40, 80); return; } const p = mk(b.sh, 0, 0, w, h, b.c, { c: 4 }); if (b.sh === 'rect') p.d = g => { disc(g, 'rgba(70,30,60,.22)', 0, 0, 7.5); disc(g, 'rgba(255,240,214,.4)', 1, 1.6, 6); }; drawPart(g, p); });
+  g.save(); g.translate(b.x, b.y); g.rotate(b.a); blit(g, s); g.restore();
+}
+const icoS = {}; const ico = (g, id, w, h, x, y, f, k = 1) => { const s = icoS[id] ||= sprite(w, h, 2, f); g.drawImage(s, x - w * k / 2, y - h * k / 2, w * k, h * k); };
+
+// ───────────────────────── 试车 ─────────────────────────
+// a：{lv} 关卡车；{cfg} 发明的车（无尽）
+SCENES.drive = a => {
+  const mine = !!a.cfg, v = mine ? carFrom(a.cfg) : V[a.lv], kind = v.kind, th = THEMES[mine ? floor(random() * 5) : v.theme]; tuneI = mine ? floor(random() * 4) : a.lv % 4;
+  const sc = kind === 'rocket' ? 210 / v.bh : min(250 / v.bw, 190 / v.bh, .66); let got = 0, over = 0, idle = 0, z = 1, camx = 0, camy = 0, shake = 0, chuff = 0, clT = 0, engT = 0, flyT = 0, boo = 0, segs = 0; const gasP = new Set();
+  const tr = new Track(mine ? random() * 90 : a.lv + 1); let car, fin = 1e9;
+  if (kind === 'road' || kind === 'rail') {
+    tr.add(420, () => 0); const rail = kind === 'rail', list = (mine ? 'flat bumps hill' : v.track).split(' '), pool = rail ? ['hill', 'dots', 'tunnel', 'wall'] : ['hill', 'bumps', 'jump', 'wall', 'spring', 'water', 'seesaw', 'stairs'];
+    if (!mine) for (let i = 0, n = 3 + min(6, a.lv >> 1); i < n; i++) { let k = floor(hash(a.lv * 5 + i * 3.3) * pool.length); while (pool[k] === list.at(-1) || pool[k] === list.at(-2)) k = (k + 1) % pool.length; list.push(pool[k]); }
+    for (const k of list) tr.seg(k, rail);
+    if (!mine) { tr.seg('gate'); fin = tr.e.at(-2).k === 'gate' ? tr.e.at(-2).x : tr.e.find(e => e.k === 'gate').x; tr.add(1600, () => 0); }
+    car = new Car(v, sc, 260, tr); if (v.hw) car.tread = 1;
+  } else if (kind === 'fly') {
+    tr.add(900, () => 0); for (let i = 0; i < 9; i++) { const q = 70 + hash(i + a.lv) * 90; tr.add(760, t => -q * (1 - cos(t * TAU)) / 2); } fin = 6900; tr.add(1400, () => 0);
+    const alt = x => -245 - 115 * sin((x - 700) / 560); for (let x = 900, i = 0; x < fin - 200; x += 170, i++) { const y = alt(x); if (i % 5 === 3) tr.e.push({ k: 'ring', x, y, hit: 0 }); else tr.dot(x, y); if (i % 4 === 1) tr.e.push({ k: 'balloon', x: x + 80, y: y + (i % 8 < 4 ? -110 : 110), c: [R, Y, B][i % 3], hit: 0 }); if (i % 5 === 0) tr.e.push({ k: 'cloud', x: x + 60, y: y + 20, hit: 0 }); if (i % 6 === 2) tr.e.push({ k: 'bird', x: x + 60, y: y - 60, hit: 0 }); if (i % 5 === 4) tr.e.push({ k: 'balloon', x: x + 30, y: -455, c: [B, R, Y][i % 3], hit: 0 }); }
+    for (let i = 0; i < 6; i++) tr.e.push({ k: 'pal', t: i % 4, x: 500 + i * 900, y: tr.at(500 + i * 900), hop: 0 });
+    tr.e.push({ k: 'gate', x: fin, y: -120, sky: 1, hit: 0 }); car = { x: 240, y: 0, vx: 0, vy: 0, a: 0, gas: 0, air: 0, fly: 0 };
+  } else {
+    fin = 6600; car = { x: 0, y: 0, s: 0, vx: 0, vy: 0, a: 0, gas: 0 };
+    for (let s = 420, i = 0; s < fin - 250; s += 175, i++) { tr.dot(pathX(s), -s); if (i % 4 === 1) tr.e.push({ k: s < 3300 ? 'cloud' : 'rock', x: pathX(s + 90), y: -s - 90, hit: 0 }); if (i % 5 === 2) tr.e.push({ k: s < 2600 ? 'balloon' : 'sat', x: pathX(s) + (i % 2 ? 150 : -150), y: -s, c: [R, Y, B][i % 3], hit: 0 }); if (i % 6 === 3 && s < 2600) tr.e.push({ k: 'bird', x: pathX(s) + 120, y: -s - 40, hit: 0 }); }
+    tr.e.push({ k: 'gate', x: pathX(fin), y: -fin, sky: 2, hit: 0 });
+  }
+  function pathX(s) { return 130 * sin(s / 620) * min(1, s / 900); }
+  const total = tr.dots.length;
+  const ev = (k, q) => { if (k === 'clonk' && T - clT > .07) { clT = T; Z.clonk(q); shake = max(shake, 2.5 * q); } if (k === 'land') { Z.clonk(1); shake = min(9, q * 12); for (let i = 0; i < 5; i++) puff(car.x - 60 + i * 30, tr.at(car.x), { r: 7, grow: 26, c: W0, vy: -20, l: .5, m: .5 }); } if (k === 'flip') { Z.boing(); say('翻跟头啦！没关系，起来！'); } };
+  const wagons = kind === 'rail' ? Array.from({ length: v.wagons || 0 }, (_, i) => ({ i, c: [Y, R, B][(i + a.lv) % 3], b: v.wagonK === 'bullet' })) : [];
+  const mel = () => Z.dot(got++);
+  const s = {
+    v, tr, get car() { return car; }, get fin() { return fin; }, get over() { return over; }, get got() { return got; }, total,
+    layout() {
+      z = clamp(min(W / 1000, H / 720), .72, 1.4); s.ped = { x: W - max(104, W * .095), y: H - 104, r: 72 };
+      const mid = W / 2, y = s.cardY = max(H * .29, 176); btns = [btn('menu', 54, 146, 42, W0, mine ? 'wrench' : 'menu', () => mine ? go('invent') : go('menu'))];
+      if (kind !== 'rocket') s.sky = skyLayer(th, s); s.card = null; s.cast = th.cast;
+      if (mine) btns.push(btn('gallery', 54, 246, 42, W0, 'frame', () => go('gallery')));
+      s.res = [btn('again', mid - 88, y, 44, W0, 'again', () => go('drive', a)), btn('next', mid + 48, y, 70, Y, 'play', () => a.lv + 1 < V.length ? go('build', a.lv + 1) : go('invent'))]; s.res[1].beat = 1; if (over > 1.4) btns.push(...s.res); s.resOn = over > 1.4;
+    },
+    draw(g, dt) {
+      const gas = over ? (kind === 'road' || kind === 'rail' ? (car.x < fin + 560 ? .6 : 0) : 1) : gasP.size ? 1 : 0; car.gas = gas; idle = gas ? 0 : idle + dt; boo = lerp(boo, gas, 1 - Math.exp(-dt * 12));
+      if (kind === 'road' || kind === 'rail') {
+        const N = 5; for (let i = 0; i < N; i++) { const h = min(dt, .034) / N; car.step(h, ev); for (const e of car.saws) { const near = abs(car.x - e.x) < e.L + 170; e.v += ((e.tq || 0) * .000055 - (near ? 0 : (e.a + e.m) * 14) - e.v * 5) * h; e.tq = 0; const o = e.a; e.a += e.v * h; if (e.a > e.m) { e.a = e.m; if (e.v > .4) { Z.clonk(); shake = 4; } e.v = 0; } if (e.a < -e.m) { e.a = -e.m; e.v = 0; } } }
+        if (over && car.x > fin + 560) car.vx *= .95;
+        if (mine && car.x > tr.x - 1900) { tr.seg(pick(['hill', 'bumps', 'jump', 'wall', 'spring', 'water', 'seesaw', 'stairs', 'dots'])); if (++segs % 5 === 0) tr.seg('gate'); car.saws = tr.e.filter(e => e.k === 'saw' && e.x > car.x - 700); if (tr.e.length > 60) tr.e = tr.e.filter(e => e.x > car.x - 1500); if (tr.dots.length > 80) tr.dots = tr.dots.filter(e => e.x > car.x - 1500); }
+        let wet = 0; for (const w of tr.water) if (car.x > w.x0 && car.x < w.x1 && car.y - car.comy > w.y - 14) wet = w; if (wet) { if (!car.water) { Z.splash(); burst(car.x + 60, wet.y, 24, { sp: 380, cols: ['#D8EFEE', W0, '#8CC3CC'], up: 320, k: 0 }); } car.vx *= Math.exp(-dt * (car.vx > 150 ? 1.5 : 0)); if (car.vx > 60 && random() < .7) burst(car.x + (random() * 160 - 60), wet.y, 2, { sp: 150, cols: ['#D8EFEE', W0], up: 220, k: 0 }); } car.water = wet;
+        if (kind === 'rail') { chuff += abs(car.vx) * dt; if (chuff > 74) { chuff = 0; if (!v.wagonK) Kit.noise({ d: .1, v: .06, freq: 700 }); } }
+      } else if (kind === 'fly') {
+        const lift = v.heli || car.vx > 170; car.vx += ((gas ? 330 : car.fly ? 190 : 0) - car.vx) * dt * (gas ? 1.3 : .9); if (gas && lift) car.fly = 1;
+        if (car.fly) { car.vy += (gas ? -430 : 330) * dt; car.vy = clamp(car.vy, -210, 170); car.vy *= Math.exp(-dt * .4); const lo = tr.at(car.x + 60) - 60, hi = -410; if (car.y > lo - 50 && car.vy > 0) car.vy *= Math.exp(-dt * 6); if (car.y > lo) { car.y += (lo - car.y) * min(1, dt * 6); car.vy = min(car.vy, 0); } if (car.y < hi + 70 && car.vy < 0) car.vy *= Math.exp(-dt * 7); if (car.y < hi) { car.vy = max(car.vy, 0); car.y += (hi - car.y) * min(1, dt * 5); } }
+        if (over) car.vy += (-120 - car.vy) * dt; car.x += car.vx * dt; car.y += car.vy * dt; car.a += ((car.fly ? clamp(car.vy * .0014, -.26, .22) + (v.heli ? .1 * gas : 0) : 0) - car.a) * min(1, dt * 5);
+      } else {
+        car.vs = (car.vs || 0) + ((over ? clamp((fin + 330 - car.s) * 1.4, -40, 470) : gas ? 470 : car.s > 60 ? 50 : 0) - (car.vs || 0)) * dt * (gas ? .9 : 1.3); car.s += car.vs * dt; const nx = pathX(car.s); car.a = lerp(car.a, atan2(pathX(car.s + 40) - nx, 40) * 1.3, min(1, dt * 5)); car.x = nx + (gas ? sin(T * 60) * 1.5 : 0); car.y = -car.s; car.vx = car.vs; if (gas && random() < .6) puff(car.x + random() * 30 - 15, car.y + 70, { vy: 160, r: 9, grow: 30, l: .6, m: .6, c: car.s < 3300 ? W0 : '#8E88B8' });
+      }
+      const midy = kind === 'rocket' ? car.y - v.bh * sc / 2 : car.y - 50;
+      for (const d of tr.dots) if (d.on && abs(d.x - car.x) < (kind === 'rocket' ? 80 : v.bw * sc / 2 + 14) && abs(d.y - midy) < (kind === 'fly' ? 92 : kind === 'rocket' ? 90 : 120)) { d.on = 0; mel(); burst(d.x, d.y, 7, { sp: 200, cols: [Y, W0, R] }); }
+      s.ents(dt); shake *= Math.exp(-dt * 8); s.sunK = max(0, (s.sunK || 0) - dt * .5);
+      // 相机
+      const lead = kind === 'rocket' ? 0 : 130 + min(120, car.vx * .25); camx += (car.x + (W > H ? lead : lead * .5) - camx) * (s.cam ? 1 - Math.exp(-dt * 5) : 1); const ty = kind === 'rocket' ? min(-190, car.y - 150) : kind === 'fly' ? clamp(car.y * .75 - 60, -310, -90) : min(car.y, tr.at(car.x)) - 60; camy += (ty - camy) * (s.cam ? 1 - Math.exp(-dt * (kind === 'rocket' ? 6 : 4)) : 1); s.cam = 1;
+      const ax = kind === 'rocket' ? .5 : .5, ay = kind === 'rocket' ? .56 : .56;
+      if (kind === 'rocket') s.space(g); else drawSky(g, th, camx, camy, z, s);
+      g.save(); g.translate(W * ax + (random() - .5) * shake, H * ay + (random() - .5) * shake); g.scale(z, z); g.translate(-camx, -camy); s.m = { ax, ay };
+      const x0 = camx - W * ax / z - 80, x1 = camx + W * (1 - ax) / z + 80;
+      s.back(g, x0, x1); if (kind !== 'rocket') s.land(g, x0, x1); s.mid(g, x0, x1);
+      const q = sc * z * DPR();
+      // 车厢
+      for (const w of wagons) { const len = 150, x = car.x - car.comx + v.x0 * sc - 14 - w.i * (len + 14) - len / 2, r = 17; const y0 = tr.at(x - 48), y1 = tr.at(x + 48), aa = atan2(y1 - y0, 96); g.save(); g.translate(x, (y0 + y1) / 2 - r * 2); g.rotate(aa); const im = s['wg' + w.i] ||= sprite(len + 40, 150, z * DPR(), g => { g.translate(0, 40); box(g, '#4A4552', len / 2 + 6, 6, 24, 5, 2); const body = mk('rect', 0, -20, len, w.b ? 66 : 50, w.b ? W0 : w.c, { c: 6, d: g => { if (w.b) { box(g, B, 0, 26, len, 14); box(g, R, 0, 12, len, 4); for (let i = 0; i < 4; i++) glass(g, -51 + i * 34, -12, 26, 20, 5); } else { disc(g, 'rgba(255,240,214,.8)', 0, 0, 13); pie(g, 'rgba(70,34,66,.7)', 0, 0, 13, 0, PI); for (const u of [-50, -30, 30, 50]) line(g, 'rgba(70,34,66,.2)', 2, u, -25, u, 25); } } }); if (w.b) body.y = -28; if (!w.b) for (const [t, qx] of [[(w.i + a.lv) % 4, -36], [(w.i + a.lv + 1) % 4, 32]]) { g.save(); g.translate(qx, -36); g.scale(.62, .62); pal(g, t); g.restore(); } g.save(); g.translate(0, body.y); drawPart(g, body); g.restore(); }); blit(g, im, 0, -40 + sin(T * 7 + w.i) * .5); g.restore(); for (const o of [-44, 44]) { const wy = tr.at(x + o) - r, wp = s.wgw ||= tw(0, 17, '#8A8390'); g.save(); g.translate(x + o, wy); spr(g, wp, z * DPR(), car.x / r); g.restore(); } }
+      g.save(); g.translate(car.x, car.y); g.rotate(car.a); if (car.comx !== undefined) g.translate(-car.comx, -car.comy); g.scale(sc, sc); if (kind === 'fly' || kind === 'rocket') g.translate(-v.cx, kind === 'fly' ? 0 : 0);
+      drawCar(g, v, { q, t: T, gas: gas > 0, live: 1, beam: th.night ? .9 : 0, spin: gas || car.fly, sway: clamp(-(car.vx || 0) * .0008, -.4, .4) + sin(T * 4) * .05, wheels: v.hw ? null : (car.w || v.wheels.map(() => ({ e: 0, phi: car.x / 14 }))).map(w => ({ e: (w.e || 0) / sc, phi: w.phi })) });
+      if (v.tread && car.w) { const ph = (car.x / sc) % 22; g.fillStyle = '#5B5463'; for (let x = -110; x < 110; x += 22) { const u = ((x + 110 - ph) % 220 + 220) % 220 - 110; g.fillRect(u - 4, -5, 8, 5); g.fillRect(-u - 4, -88, 8, 5); } }
+      g.restore();
+      // 烟
+      const smoke = [...(v.fx || []).map(f => [f[1], f[2]]), ...(v.deco || []).filter(d => DECOS[d.t].smoke).map(d => [d.x, d.y - 40])]; if (smoke.length && car.comx !== undefined && T - engT > (gas ? .16 : .5)) { engT = T; for (const [fx, fy] of smoke) { const lx = fx * sc - car.comx, ly = fy * sc - car.comy; puff(car.x + lx * cos(car.a) - ly * sin(car.a), car.y + lx * sin(car.a) + ly * cos(car.a), { r: 8, grow: 24, vx: car.vx * .3, c: th.night ? '#8E88B8' : mix(th.bot, W0, .5) }); } }
+      s.front(g, x0, x1); drawParts(g); g.restore();
+      engine(true, abs(car.vx), boo, kind);
+      // 顶部进度：一根细线一粒珠
+      const lc = th.night || kind === 'rocket' && car.s > 2600 ? '#FFF6E2' : th.deep; if (!mine) { const w = min(W - 280, 380), px = W / 2 - w / 2, y = 38, u = clamp((kind === 'rocket' ? car.s : car.x - 240) / (kind === 'rocket' ? fin : fin - 240), 0, 1); box(g, al(lc, .22), W / 2, y, w, 3, 1.5); if (u > .01) box(g, al(lc, .7), px + w * u / 2, y, w * u, 3, 1.5); disc(g, W0, px + w * u, y, 8); disc(g, R, px + w * u, y, 5); g.strokeStyle = al(lc, .7); g.lineWidth = 2; st(g, px + w, y + 6, px + w, y - 14, px + w + 13, y - 9, px + w, y - 4); }
+      else { disc(g, Y, W / 2 - 18, 40, 8); g.fillStyle = al(lc, .8); g.font = `500 24px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(got, W / 2, 41); }
+      // 油门
+      const p = s.ped; if (!over) { g.save(); g.translate(p.x, p.y); const k = 1 - boo * .07 + (idle > 2 ? pulse() * .05 : 0); g.scale(k, k); paper(g, p.r, 1); if (boo > .02) { g.globalAlpha = boo * .8; g.strokeStyle = '#FFD890'; g.lineWidth = 5; arc(g, 0, 0, p.r + 5); g.globalAlpha = 1; } if (kind !== 'road' && kind !== 'rail') g.rotate(kind === 'fly' ? -.5 : -PI / 2); g.strokeStyle = R; g.lineWidth = 6.5; g.lineCap = g.lineJoin = 'round'; const m = boo * 4; st(g, -19 + m, -21, 2 + m, 0, -19 + m, 21); g.globalAlpha = .5; st(g, 3 + m, -21, 24 + m, 0, 3 + m, 21); g.restore(); if (idle > (s.pressed ? 6 : 1.6)) { const c = (idle % 1.4); hand(g, p.x + 4, p.y + 14, c < .9 ? 1 : 0); if (!s.told) { s.told = 1; say(kind === 'rocket' ? '按住按钮，发射！' : kind === 'fly' ? '按住就飞高高！' : '按住油门，出发！'); } } }
+      if (over) { over += dt; s.result(g); }
+    },
+    ents(dt) {
+      const f = car.x + (kind === 'rocket' ? 0 : (car.hr ?? v.bw * sc / 2)), cy = kind === 'rocket' ? car.y - 100 : car.y - 40;
+      for (const e of tr.e) {
+        if (e.hop > 0) e.hop = max(0, e.hop - dt * 2);
+        if (e.k === 'pal' && !e.met && abs(e.x - car.x) < 60 && car.vx > 40) { e.met = 1; e.hop = 1; }
+        if (e.k === 'stack') { if (e.b[0].x - car.x > 1400 || car.x - e.x > 1600) continue; if (!e.hit && f > e.x - 60 && car.x < e.x + 120 && car.y - car.comy > e.y - (e.b.length < 4 ? 60 : 130)) { e.hit = 1; Z.wood(); shake = 9; const p = max(150, car.vx); car.vx *= .84; for (const b of e.b) { b.on = 1; b.vx = p * (.7 + random() * .9); b.vy = -120 - random() * 330 - (e.y - b.y) * .9; b.va = random() * 14 - 7; } burst(e.x, e.y - 60, 22, { sp: 420 }); if (!s.w1) { s.w1 = 1; say('哗啦！撞飞啦！'); } }
+          if (e.hit) for (const b of e.b) if (b.on) { b.vy += 1300 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.va * dt; const gy = tr.at(b.x) - b.h * .45; if (b.y > gy) { b.y = gy; if (b.vy > 140) { if (abs(b.x - car.x) < 700) Kit.tone({ freq: 300 + random() * 300, d: .05, v: .05, type: 'triangle' }); b.vy *= -.36; b.va *= .6; } else { b.vy = 0; const q = PI / 2, ta = round(b.a / q) * q; b.a += (ta - b.a) * min(1, dt * 12); b.va = 0; if (abs(b.vx) < 12 && abs(ta - b.a) < .02) { b.on = 0; } } b.vx *= Math.exp(-dt * 4); } if (abs(b.x - car.x) < 90 && b.vx < car.vx && b.y > car.y - 40 && b.x > car.x) { b.vx = car.vx * 1.15; b.vy -= 60; } } }
+        if (e.k === 'spring') { e.t = max(0, e.t - dt * 1.6); if (!e.t && car.w && abs(e.x - car.x) < 34 && !car.air) { e.t = 1; car.vy = -640 * sqrt(car.grav); car.vx = max(car.vx, 330); car.y -= 6; car.va = -.6; Z.boing(); say('跳！'); burst(e.x, e.y - 20, 14); } }
+        if (e.k === 'kick' && car.x > e.x - 24 && car.x < e.x + 50 && e.last !== 1) { e.last = 1; if (car.vx > 140) { car.vy = -470 * sqrt(car.grav); car.va = -.5; Kit.sfx.whoosh(); Kit.tone({ freq: 300, to: 900, d: .35, v: .14, type: 'triangle' }); if (!s.j1) { s.j1 = 1; say('飞起来啦！'); } } }
+        if (e.k === 'cars' && !e.hit && abs(e.x - car.x) < 60) { e.hit = 1; if (car.air) { Kit.sfx.whoosh(); } else Kit.sfx.horn(); }
+        if (e.k === 'gate' && !e.hit && (e.sky === 2 ? car.y < e.y : f > e.x)) { e.hit = 1; e.t = 0; Kit.confetti(W * .55, H * .35, { n: 130, colors: [R, Y, P, W0, '#F3D9A8'] }); Kit.sfx.win(); Kit.noise({ d: .3, v: .2, freq: 1800 }); shake = 6; if (!mine) { over = .001; gasP.clear(); const st = got >= total * .7 ? 3 : 2; s.st = st; save.stars[v.id] = max(save.stars[v.id] | 0, st); persist(); Kit.praise(); } else say(pick(['冲过彩带啦！', '继续往前冲！', '你的车真厉害！'])); }
+        if (e.hit && e.t !== undefined && e.k === 'gate') e.t += dt;
+        if ((e.k === 'balloon' || e.k === 'ring' || e.k === 'cloud' || e.k === 'bird' || e.k === 'rock' || e.k === 'sat')) { if (!e.hit) { const rx = v.bw * sc / 2 + (e.k === 'ring' ? -40 : 24); if (abs(e.x - car.x) < rx && abs(e.y - cy) < (e.k === 'ring' ? 86 : kind === 'rocket' ? 130 : 78)) s.pop(e); } else e.t = (e.t || 0) + dt; }
+      }
+    },
+    pop(e) { if (e.hit) return; e.hit = 1; e.t = 0; if (e.k === 'balloon') { Kit.tone({ freq: 900, to: 200, d: .08, v: .25, type: 'triangle' }); Kit.noise({ d: .07, v: .22, freq: 1800 }); burst(e.x, e.y, 16, { cols: [e.c, W0], sp: 320 }); } if (e.k === 'ring') { Kit.sfx.ding(); burst(e.x, e.y, 16, { sp: 340 }); } if (e.k === 'cloud') { Z.puff(); for (let i = 0; i < 9; i++) puff(e.x + random() * 90 - 45, e.y + random() * 40 - 20, { vx: random() * 260 - 130, vy: random() * 160 - 80, r: 18, grow: 10, l: .7, m: .7 }); } if (e.k === 'bird') { Z.bird(); } if (e.k === 'rock') { Z.wood(); burst(e.x, e.y, 20, { cols: [TAN, P, W0], sp: 340 }); } if (e.k === 'sat') { for (let i = 0; i < 4; i++) Kit.tone({ freq: i % 2 ? 1300 : 980, d: .07, v: .1, t: i * .1, type: 'square' }); } },
+    space(g) { // 火箭的天空：从暖晨一路升到深空
+      const alt = max(0, -camy), ks = [[0, '#F0B08A', '#FBE3BC'], [1300, '#D98A8C', '#F6C7A2'], [2600, '#6F6FA8', '#D79AA2'], [3900, '#2A2F68', '#6A5E98'], [5200, '#12143A', '#2B2C62'], [6900, '#0B0C28', '#1C1D4A']]; let i = 0; while (i < ks.length - 2 && alt > ks[i + 1][0]) i++; const t = clamp((alt - ks[i][0]) / (ks[i + 1][0] - ks[i][0]), 0, 1), c0 = mix(ks[i][1], ks[i + 1][1], t), c1 = mix(ks[i][2], ks[i + 1][2], t);
+      g.fillStyle = lin(g, 0, 0, 0, H, c0, c1); g.fillRect(0, 0, W, H); const n = min(W, H);
+      if (alt > 2200) { g.globalAlpha = clamp((alt - 2200) / 1500, 0, 1); for (let i = 0; i < 90; i++) { const y = ((hash(i + 3) * H * 1.2 + alt * (.06 + hash(i) * .1) * z) % (H * 1.1)), x = hash(i) * W; disc(g, `rgba(255,244,220,${.35 + .5 * hash(i + 5)})`, x, y, .8 + 1.4 * hash(i + 7)); } g.globalAlpha = 1; }
+      const pl = (id, h, x, r, f) => { const y = H * .4 + (alt - h) * z * .4; if (y < -r * 1.6 || y > H + r * 1.6) return; ico(g, id, 320, 320, x, y, f, r / 100); }, ball = (g, a, b, c) => { g.save(); g.beginPath(); g.arc(0, 0, 100, 0, TAU); g.clip(); g.fillStyle = lin(g, -60, -90, 60, 90, a, b, c); g.fillRect(-100, -100, 200, 200); shade(g, 200, 200, .6, .1); g.restore(); };
+      pl('sunR', 300, W * .78, n * .13, g => { g.fillStyle = rad(g, 0, 0, 80, 158, 'rgba(255,244,214,.7)', 'rgba(255,236,190,0)'); g.fillRect(-160, -160, 320, 320); disc(g, '#FFF6DF', 0, 0, 90); });
+      pl('pl1', 3700, W * .15, n * .13, g => ball(g, '#F2A07A', '#C95A4C', '#5E2B58')); pl('pl2', 5000, W * .86, n * .15, g => { const ring = (a, b) => { for (const [r, w, c] of [[146, 7, 'rgba(246,226,190,.8)'], [132, 4, 'rgba(246,226,190,.4)']]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.ellipse(0, 0, r, r * .24, -.35, a, b); g.stroke(); } }; ring(PI, TAU); g.save(); g.scale(.86, .86); ball(g, '#F6D79A', '#DDA24E', '#7C4560'); g.restore(); ring(0, PI); });
+    },
+    back(g, x0, x1) {
+      if (kind === 'rocket') {
+        const w = 2600, k = 1 - clamp((-camy - 700) / 600, 0, 1); if (k > 0) {
+          for (let L = 0; L < 2; L++) { g.fillStyle = ['#E8A88F', '#B9748A'][L]; g.beginPath(); g.moveTo(-w, 20); for (let x = -w; x <= w; x += 40) g.lineTo(x, -60 + L * 44 - [90, 44][L] * (1 + ridge(x * (1.6 + L), L + 4))); g.lineTo(w, 20); g.fill(); }
+          for (let i = -9; i < 10; i++) if (abs(i) > 1 && i) prop(g, hash(i * 3.3), i * 118 + 20, 4, 1 + hash(i) * .4, '#8A5072', '#FBE3BC');
+          g.fillStyle = lin(g, 0, 0, 0, 500, '#6B3E5E', '#3A2145'); g.fillRect(-w, 0, w * 2, 1200); g.fillStyle = '#F6D2AC'; g.fillRect(-w, 0, w * 2, 2.5);
+          for (const q of [-1, 1]) line(g, '#4A2B4C', 7, q * 84, 0, q * 52, -26); box(g, '#4A2B4C', 0, -3, 210, 9, 3); const tx = -178; for (let y = 0; y < 8; y++) { line(g, R, 4, tx - 15, -y * 42, tx + 15, -y * 42 - 42); line(g, R, 4, tx + 15, -y * 42, tx - 15, -y * 42 - 42); } box(g, R, tx - 16, -170, 5, 340); box(g, R, tx + 16, -170, 5, 340); disc(g, '#FFE2A0', tx, -346, 5 + pulse() * 3); const ar = 96 * (1 - clamp(car.s / 60, 0, 1)); box(g, W0, tx + 16 + ar / 2, -216, ar, 8, 3); }
+        const m = -fin - 170, mx = pathX(fin + 330) + 330; if (camy < -fin + 1500) ico(g, 'moon', 640, 640, mx, m, g => { g.fillStyle = rad(g, 0, 0, 220, 318, 'rgba(255,240,210,.4)', 'rgba(255,240,210,0)'); g.fillRect(-320, -320, 640, 640); g.save(); g.beginPath(); g.arc(0, 0, 236, 0, TAU); g.clip(); g.fillStyle = lin(g, -140, -220, 140, 220, '#FFF7E4', '#EBD8C0', '#9C7A98'); g.fillRect(-240, -240, 480, 480); for (const [x, y, r] of [[-90, 80, 40], [80, 10, 52], [-40, -90, 30], [40, 150, 26], [130, 110, 20], [-150, -20, 22]]) { disc(g, 'rgba(120,80,120,.3)', x, y, r); disc(g, 'rgba(255,246,226,.5)', x + 4, y + 6, r - 3); } shade(g, 480, 480, .5, .1); g.restore(); });
+      }
+      for (const e of tr.e) { if (e.x < x0 - 60 || e.x > x1 + 60) continue; if (e.k === 'pal') { const h = sin(e.hop * PI) * 46; g.save(); g.translate(e.x, e.y - h + 2); g.scale(.92, .92 * (1 + sin(T * 3 + e.x) * .012)); pal(g, e.t); g.restore(); } if (e.k === 'tunnel') { const cx = e.x + e.w / 2; g.fillStyle = lin(g, 0, e.y - 190, 0, e.y, mix(th.deep, th.land, .35), th.deep); g.beginPath(); g.ellipse(cx, e.y + 4, e.w / 2 + 14, 210, 0, PI, TAU); g.fill(); } }
+    },
+    land(g, x0, x1) {
+      const a0 = floor(x0 / STEP) * STEP, Lh = camy + H / z + 60, path = o => { g.beginPath(); g.moveTo(x0, Lh); for (let x = a0; x <= x1 + STEP; x += STEP) g.lineTo(x, tr.at(x) + o); g.lineTo(x1 + STEP, Lh); g.closePath(); };
+      for (const w of tr.water) if (w.x1 > x0 && w.x0 < x1) { g.fillStyle = al(mix(th.top, '#4F8FA6', .5), .85); g.fillRect(w.x0 - 26, w.y, w.x1 - w.x0 + 52, 60); }
+      const gy = tr.at(car.x); path(0); g.fillStyle = lin(g, 0, gy - 40, 0, gy + 420, mix(th.ground, th.lit, .14), th.ground, th.deep); g.fill();
+      path(34); g.fillStyle = al(th.deep, .2); g.fill(); g.save(); path(34); g.clip(); // 地下埋着几何形，几乎看不见
+      for (let i = floor(x0 / 260); i < x1 / 260; i++) { const h = hash(i * 5.3), x = i * 260 + 60, y = tr.at(x) + 130 + h * 60; g.fillStyle = al(th.lit, .055); if (h < .34) { g.beginPath(); g.arc(x, y, 50, 0, TAU); g.fill(); } else if (h < .67) { g.beginPath(); g.moveTo(x - 60, y + 50); g.lineTo(x, y - 50); g.lineTo(x + 60, y + 50); g.fill(); } else g.fillRect(x - 44, y - 44, 88, 88); } g.restore();
+      // 投影落在路面上
+      const alt = car.y !== undefined && car.comy !== undefined ? max(0, tr.at(car.x) - (car.y - car.comy)) : max(0, tr.at(car.x) - car.y), sl = atan2(tr.at(car.x + 50) - tr.at(car.x - 50), 100); g.save(); path(1); g.clip();
+      for (const e of tr.e) { if (e.x < x0 - 200 || e.x > x1 + 200) continue; if (e.k === 'pal') palShadow(g, e.t, e.x, e.y + 2, .3); if (e.k === 'stack') { g.fillStyle = 'rgba(40,20,52,.34)'; for (const b of e.b) { const gy = tr.at(b.x), h = max(0, gy - b.y); g.save(); g.translate(b.x + h * .95, gy + h * .34); g.transform(1, 0, -.95, .34, 0, 0); g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); g.restore(); } } }
+      g.fillStyle = 'rgba(46,24,56,.42)'; for (const w of wagons) { const x = car.x - car.comx + v.x0 * sc - 14 - w.i * 164 - 75, h = 66; g.save(); g.translate(x, tr.at(x)); g.transform(1, 0, -.95, -.34, 0, 0); g.fillRect(-75, -h - 6, 150, h - 14); g.fillRect(-60, -30, 32, 30); g.fillRect(28, -30, 32, 30); g.restore(); }
+      if (alt < 420) caster(g, v, car.x - (car.comx || 0) - (kind === 'fly' ? v.cx * sc : 0) + alt * .5, tr.at(car.x) + 1, sc, sl, .46 * (1 - alt / 420)); g.restore();
+      g.strokeStyle = th.lit; g.globalAlpha = .75; g.lineWidth = 2.6; g.lineJoin = 'round'; g.beginPath(); for (let x = a0; x <= x1; x += STEP) g.lineTo(x, tr.at(x) + 1); g.stroke(); g.globalAlpha = 1;
+      if (kind === 'rail') { g.fillStyle = al(th.deep, .55); for (let x = floor(x0 / 30) * 30; x < x1; x += 30) g.fillRect(x, tr.at(x) + 4, 13, 6); }
+      else { g.strokeStyle = al(th.lit, .26); g.lineWidth = 2.4; g.lineCap = 'round'; for (let x = floor(x0 / 84) * 84; x < x1; x += 84) { g.beginPath(); g.moveTo(x, tr.at(x) + 18); g.lineTo(x + 34, tr.at(x + 34) + 18); g.stroke(); } }
+    },
+    mid(g, x0, x1) {
+      for (const e of tr.e) {
+        if (e.x < x0 - 700 || e.x > x1 + 120) continue;
+        if (e.k === 'stack') for (const b of e.b) drawStackBlock(g, b);
+        if (e.k === 'kick') for (let i = 0; i < 4; i++) { const x = e.x - 190 + i * 44, y = tr.at(x), a = atan2(tr.at(x + 20) - y, 20); g.save(); g.translate(x, y + 19); g.rotate(a); g.globalAlpha = floor(beat * 4) % 4 === i ? .95 : .4; g.strokeStyle = th.sun; g.lineWidth = 5; g.lineJoin = 'round'; st(g, 0, -8, 9, 0, 0, 8); g.restore(); }
+        if (e.k === 'spring') { const h = 15 + sin(e.t * PI * 3) * e.t * 26; g.strokeStyle = '#CDB69C'; g.lineWidth = 3.4; g.beginPath(); for (let i = 0; i <= 24; i++) g.lineTo(e.x + sin(i * PI / 3) * 21, e.y - h * i / 24); g.stroke(); box(g, R, e.x, e.y - h - 4, 84, 9, 4.5); box(g, 'rgba(255,230,200,.5)', e.x - 6, e.y - h - 6.5, 62, 2, 1); }
+        if (e.k === 'saw') { g.fillStyle = lin(g, e.x - 28, 0, e.x + 28, 0, mix(B, th.lit, .3), mix(B, th.deep, .4)); g.beginPath(); g.moveTo(e.x - 28, e.y0); g.lineTo(e.x, e.y + 2); g.lineTo(e.x + 28, e.y0); g.fill(); g.save(); g.translate(e.x, e.y); g.transform(1, e.a, 0, 1, 0, 0); box(g, '#A5633F', 0, 7, e.L * 2, 11, 4); box(g, '#E9BE82', 0, 3.5, e.L * 2, 6, 3); g.restore(); disc(g, W0, e.x, e.y + 7, 4.5); }
+        if (e.k === 'cars') for (let i = -1; i <= 1; i++) { const x = e.x + i * 62, c = [R, Y, W0][i + 1]; ico(g, 'toy' + i, 66, 46, x, e.y - 17, g => { g.fillStyle = c; g.beginPath(); g.moveTo(-28, 12); g.quadraticCurveTo(-28, 0, -16, -2); g.quadraticCurveTo(-8, -16, 4, -16); g.quadraticCurveTo(14, -15, 18, -3); g.quadraticCurveTo(28, 0, 28, 12); g.fill(); g.save(); g.beginPath(); g.moveTo(-11, -2); g.quadraticCurveTo(-5, -12, 4, -12); g.quadraticCurveTo(10, -11, 13, -2); g.fill(); g.clip(); glass(g, 1, -7, 28, 12, 0); g.restore(); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, 0, -16, 6, 14, 'rgba(90,40,80,0)', 'rgba(90,40,80,.36)'); g.fillRect(-40, -30, 80, 60); g.globalCompositeOperation = 'source-over'; for (const q of [-15, 15]) { disc(g, K, q, 11, 7); disc(g, W0, q, 11, 3); } }); }
+        if (e.k === 'balloon' && !e.hit) { const y = e.y + sin(T * 2 + e.x) * 8; g.strokeStyle = al(th.lit, .7); g.lineWidth = 1.8; g.beginPath(); g.moveTo(e.x, y + 34); g.quadraticCurveTo(e.x + sin(T * 3) * 9, y + 54, e.x + sin(T * 3 - 1) * 5, y + 76); g.stroke(); ico(g, 'bal' + e.c, 80, 90, e.x, y, g => { balloonShape(e.c)(g); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, -14, -38, 16, 38, 'rgba(255,230,190,.3)', 'rgba(90,40,80,0)', 'rgba(74,28,72,.46)'); g.fillRect(-40, -45, 80, 90); g.globalAlpha = .5; g.drawImage(stip, -40, -42, 80, 84); }); }
+        if (e.k === 'ring' && !(e.hit && e.t > .4)) { const k = 1 + (e.hit ? e.t * 1.4 : pulse() * .05); s.ring(g, e, k, PI / 2, PI * 1.5); }
+        if (e.k === 'cloud' && !e.hit) { const x = e.x + sin(T + e.x) * 8; ico(g, 'cloud', 200, 110, x, e.y - 6, g => { g.fillStyle = '#FFF8EA'; g.beginPath(); for (const [cx, cy, r] of [[-46, 14, 26], [-14, -8, 38], [28, 0, 32], [58, 18, 22]]) { g.moveTo(cx + r, cy); g.arc(cx, cy, r, 0, TAU); } g.fill(); box(g, '#FFF8EA', 6, 28, 148, 24, 12); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, 0, -40, 14, 44, 'rgba(210,130,140,0)', 'rgba(210,130,140,.1)', 'rgba(170,96,130,.5)'); g.fillRect(-100, -60, 200, 120); g.globalAlpha = .4; g.drawImage(stip, -100, -46, 200, 90); }); }
+        if (e.k === 'bird') { const t = e.t || 0, x = e.x + (e.hit ? t * 320 : 0), y = e.y - (e.hit ? t * 260 : sin(T * 2 + e.x) * 6), f = sin(T * (e.hit ? 26 : 9)) * 15; if (t < 3) { const c = th.night ? '#E9DFF2' : '#4A2B4C'; g.fillStyle = c; g.beginPath(); g.moveTo(x - 26, y - 3); g.quadraticCurveTo(x - 4, y + 9, x + 16, y - 1); g.quadraticCurveTo(x + 24, y - 5, x + 16, y - 9); g.quadraticCurveTo(x, y - 11, x - 26, y - 3); g.fill(); g.beginPath(); g.moveTo(x - 9, y - 4); g.quadraticCurveTo(x - 12, y - f - 12, x - 20, y - f * 1.6 - 9); g.quadraticCurveTo(x + 2, y - f - 8, x + 8, y - 5); g.fill(); poly(g, Y, x + 20, y - 8, x + 29, y - 4, x + 20, y - 2); } }
+        if (e.k === 'rock' && !e.hit) { g.save(); g.translate(e.x, e.y); g.rotate(sin(T * .5 + e.y) * .3); ico(g, 'rock', 100, 90, 0, 0, g => { poly(g, '#C9A9A0', -42, -8, -20, -36, 20, -34, 42, 2, 18, 36, -26, 32); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, -20, -36, 20, 36, 'rgba(255,236,210,.45)', 'rgba(110,60,110,.1)', 'rgba(60,26,84,.6)'); g.fillRect(-50, -45, 100, 90); disc(g, 'rgba(70,30,80,.3)', -10, -6, 9); disc(g, 'rgba(70,30,80,.3)', 14, 12, 6); }); g.restore(); }
+        if (e.k === 'sat') { g.save(); g.translate(e.x, e.y); g.rotate(e.hit ? e.t * 5 : sin(T + e.y) * .2); ico(g, 'sat', 160, 60, 0, 0, g => { for (const q of [-1, 1]) { box(g, '#4C74A6', q * 48, 0, 46, 26, 2); for (const u of [-12, 0, 12]) box(g, 'rgba(255,240,214,.4)', q * 48 + u, 0, 1.4, 26); box(g, '#CDB69C', q * 22, 0, 10, 4); } box(g, W0, 0, 0, 32, 34, 5); disc(g, R, 0, 0, 7); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, 0, -20, 8, 20, 'rgba(60,26,84,0)', 'rgba(60,26,84,.45)'); g.fillRect(-80, -30, 160, 60); }); g.restore(); }
+        if (e.k === 'gate' && e.sky !== 2) { const top = e.sky ? e.y - 250 : e.y - 236, bot = e.sky ? e.y + 90 : e.y; if (e.sky) { for (const y of [top, bot]) { line(g, al(W0, .8), 2, e.x, y - 34, e.x, y); ico(g, 'bal' + R, 80, 90, e.x, y - 66, g => balloonShape(R)(g), .9); } } else { g.fillStyle = lin(g, e.x - 11, 0, e.x, 0, W0, '#C9A996'); g.fillRect(e.x - 11, top, 9, bot - top); disc(g, Y, e.x - 6.5, top - 4, 8); g.save(); g.beginPath(); for (let i = 0; i <= 10; i++) g.lineTo(e.x - 2 + i * 9, top + 4 + sin(T * 5 - i * .6) * i * .5); for (let i = 10; i >= 0; i--) g.lineTo(e.x - 2 + i * 9, top + 58 + sin(T * 5 - i * .6) * i * .5); g.clip(); for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) box(g, (i + j) % 2 ? '#4A2B4C' : W0, e.x + 6 + i * 16, top + 8 + j * 16, 16.5, 16.5); g.restore(); }
+          const n = 9; for (let i = 0; i < n; i++) { const t = e.hit ? e.t : 0, y = lerp(top + 76, bot - 8, i / (n - 1)); if (t > 1.6) break; const c = [R, Y, W0, B, P][i % 5]; g.save(); g.globalAlpha = 1 - max(0, t - .9) / .7; const bx = e.x + 6 + (e.hit ? (180 + hash(i) * 260) * t : 0), by = y - (e.hit ? (240 * t - 420 * t * t) * (hash(i + 4) + .3) : 0), l = e.hit ? 120 : 60, w0 = e.hit ? 9 : 3 + sin(T * 4 + i) * 2; g.strokeStyle = c; g.lineWidth = 9; g.lineCap = 'butt'; g.beginPath(); for (let u = 0; u <= 10; u++) g.lineTo(bx - u / 10 * l + (e.hit ? 0 : l * .5), by + sin(u * .8 + T * 9 + i) * w0); g.stroke(); g.restore(); } }
+        if (e.k === 'gate' && e.sky === 2 && !(e.t > 1.4)) { const t = e.t || 0; for (let i = 0; i < 11; i++) { const c = [R, Y, W0, B, P][i % 5]; g.save(); g.globalAlpha = 1 - t / 1.4; g.translate(e.x - 200 + i * 40 + (hash(i) - .5) * 500 * t, e.y + sin(T * 3 + i * .7) * 5 - 240 * t * hash(i + 2)); g.rotate(t * (hash(i) * 12 - 6)); box(g, c, 0, 0, 40.5, 11); g.restore(); } for (const q of [-215, 215]) ico(g, 'bal' + R, 80, 90, e.x + q, e.y - 28, g => balloonShape(R)(g), .8); }
+      }
+      for (let i = 0; i < tr.dots.length; i++) { const d = tr.dots[i]; if (!d.on || d.x < x0 || d.x > x1) continue; const y = d.y + sin(T * 3 + i) * 4; ico(g, 'bead', 70, 70, d.x, y, g => { g.fillStyle = rad(g, 0, 0, 8, 34, 'rgba(255,232,170,.75)', 'rgba(255,220,150,.18)', 'rgba(255,220,150,0)'); g.fillRect(-35, -35, 70, 70); g.fillStyle = rad(g, -4, -5, 1, 17, '#FFFBEA', '#FBD98E', '#E39A47'); g.beginPath(); g.arc(0, 0, 12.5, 0, TAU); g.fill(); }, 1 + pulse(i * .25) * .16); }
+    },
+    ring(g, e, k, a, b) { g.save(); g.translate(e.x, e.y); g.scale(.42 * k, k); g.globalAlpha = e.hit ? 1 - e.t / .4 : 1; g.strokeStyle = lin(g, 0, -90, 0, 90, '#FFEBC4', a > 0 ? '#E58A5A' : '#F0A56C', '#9E3F4C'); g.lineWidth = 14; g.beginPath(); g.arc(0, 0, 84, a, b); g.stroke(); g.restore(); },
+    front(g, x0, x1) {
+      for (const e of tr.e) if (e.k === 'ring' && e.x > x0 - 60 && e.x < x1 + 60 && !(e.hit && e.t > .4)) s.ring(g, e, 1 + (e.hit ? e.t * 1.4 : pulse() * .05), -PI / 2, PI / 2);
+      for (const w of tr.water) if (w.x1 > x0 && w.x0 < x1) { g.save(); g.beginPath(); g.moveTo(w.x0 - 14, w.y); for (let x = w.x0 - 14; x <= w.x1 + 14; x += 12) g.lineTo(x, w.y + sin(x * .05 + T * 4) * 2.4); for (let x = w.x1 + 14; x >= w.x0 - 14; x -= 12) g.lineTo(x, max(w.y, tr.at(x) + 1)); g.closePath(); g.fillStyle = lin(g, 0, w.y, 0, w.y + 60, al(mix(th.top, '#7FC0CC', .5), .66), al(mix(th.deep, '#2F6E88', .5), .82)); g.fill(); g.strokeStyle = al(th.sun, .8); g.lineWidth = 2; g.beginPath(); for (let x = w.x0 - 4; x <= w.x1 + 4; x += 12) g.lineTo(x, w.y + sin(x * .05 + T * 4) * 2.4); g.stroke(); g.restore(); }
+      for (const e of tr.e) if (e.k === 'tunnel' && e.x < x1 && e.x + e.w > x0) { const cx = e.x + e.w / 2, rx = e.w / 2 + 14; g.save(); g.beginPath(); g.ellipse(cx, e.y + 4, rx, 210, 0, PI, TAU); g.closePath(); for (const q of [-1, 0, 1]) { g.moveTo(cx + q * 144 + 52, e.y - 68); g.arc(cx + q * 144, e.y - 68, 52, 0, TAU, true); } g.fillStyle = s.tg = lin(g, cx - rx, e.y - 200, cx + rx * .6, e.y, mix(th.near, th.lit, .5), mix(th.near, th.land, .4), mix(th.land, th.deep, .5)); g.fill(); g.clip(); g.translate(cx, e.y - 100); shade(g, rx * 2, 220, .4, .1); g.restore(); for (const q of [-1, 0, 1]) { g.strokeStyle = al(th.lit, .6); g.lineWidth = 3; g.beginPath(); g.arc(cx + q * 144 + 1, e.y - 67, 52, PI * .05, PI * .7); g.stroke(); g.strokeStyle = al(th.deep, .5); g.beginPath(); g.arc(cx + q * 144, e.y - 68, 53, PI, PI * 1.6); g.stroke(); } }
+    },
+    result(g) {
+      if (over < 1.1) return; const t = clamp((over - 1.1) * 2.2, 0, 1), e = ease(t), w = min(W - 60, 470), h = 296, cx = W / 2, cy = s.cardY; g.save(); g.globalAlpha = t; g.translate(cx, cy + (1 - e) * 40); const im = s.card ||= sprite(w + 120, h + 120, DPR(), g => { onlyShadow(g, DPR(), 40, al(th.deep, .6), 14, 24, g => box(g, '#000', 0, 0, w, h, 14)); g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 14); g.fillStyle = lin(g, -w / 3, -h / 2, w / 3, h / 2, '#FFF9EC', '#F7EAD3', '#E9CFC0'); g.fill(); g.clip(); shade(g, w, h, .14, .3); }); blit(g, im);
+      for (let i = 0; i < 3; i++) { const k = clamp((over - 1.35 - i * .22) * 3.4, 0, 1), on = i < s.st, y = -74 - (i === 1 ? 10 : 0), x = (i - 1) * 92; star(g, al(PLUM, .12), x, y, 30); if (on && k > 0) { const q = back(k); star(g, 'rgba(120,50,60,.25)', x + 4, y + 6, 31 * q); star(g, '#E2A83F', x, y, 31 * q); star(g, 'rgba(255,240,196,.45)', x - 2, y - 3, 17 * q); if (!s['p' + i]) { s['p' + i] = 1; Kit.tone({ freq: [784, 988, 1319][i], d: .4, v: .2, type: 'triangle' }); } } } g.restore();
+      if (!s.resOn && over > 1.4) { s.resOn = 1; s.res.forEach(b => { b.p = 1; }); btns.push(...s.res); } const by = cy + 48; if (s.resOn) for (const b of s.res) b.y = by;
+    },
+    toWorld(x, y) { return [(x - W * .5) / z + camx, (y - H * .56) / z + camy]; }, toScreen(x, y) { return [(x - camx) * z + W * .5, (y - camy) * z + H * .56]; },
+    down(p) {
+      if (over) { burst(...s.toWorld(p.x, p.y), 10); Kit.sfx.tap(); return; } s.pressed = 1; gasP.add(p.id); const [x, y] = s.toWorld(p.x, p.y);
+      if (hypot(p.x - s.ped.x, p.y - s.ped.y) < s.ped.r + 40) { Kit.tone({ freq: 110, to: 190, d: .18, v: .22, type: 'triangle' }); return; }
+      for (const e of tr.e) { if (e.k === 'pal' && hypot(x - e.x, y - e.y + 40) < 62) { e.hop = 1; Z[PALS[e.t]](); return; } if (/balloon|cloud|bird|sat|rock|ring/.test(e.k) && !e.hit && hypot(x - e.x, y - e.y) < 60) { s.pop(e); return; } }
+      if (hypot(x - car.x, y - car.y + 40) < 110) { hornOf(v); if (car.w && !car.air) { car.vy -= 260; } return; }
+      if (s.sun && hypot(p.x - s.sun[0], p.y - s.sun[1]) < s.sun[2]) { s.sunK = 1; Kit.sfx.ding(); return; } Kit.sfx.tap(); burst(x, y, 6);
+    },
+    up(p) { gasP.delete(p.id); }, gas: gasP, debug: () => ({ x: car.x, y: car.y, a: car.a, vx: car.vx, right: car.right, air: car.air, gy: tr.at(car.x) }),
+  };
+  return s;
+};
+
+// ───────────────────────── 发明工坊 ─────────────────────────
+SCENES.invent = a => {
+  let cfg = JSON.parse(JSON.stringify(a?.cfg || save.cur || defaultCar())), car = carFrom(cfg), tab = 'wheel', S0 = 1, bg, drag = new Map(), hopT = 0, spin = [0, 0], cells = [], idle = 0, tilt = 0, flash = 0, fly = null, nextW = 0; const TABS = ['body', 'wheel', 'deco', 'paint'];
+  const wcache = {}; const thumbs = {};
+  function change(msg) { car = carFrom(cfg); hopT = 1; idle = 0; save.cur = cfg; persist(); if (msg) say(msg); }
+  function list() { return tab === 'body' ? Object.keys(BODIES) : tab === 'wheel' ? Object.keys(WHEELS) : tab === 'deco' ? Object.keys(DECOS) : PAINTS; }
+  function layoutCells() { const n = list().length, w = W - 40, rows = w / n < 92 ? 2 : 1, per = Math.ceil(n / rows), cw = min(136, w / per), ch = (s.bh - 30) / rows; cells = list().map((id, i) => ({ id, x: W / 2 + (i % per - ((floor(i / per) < rows - 1 ? per : n - per * (rows - 1)) - 1) / 2) * cw, y: s.by + 16 + ch * (floor(i / per) + .5), r: min(cw, ch) / 2 - 5 })); }
+  const local = (x, y) => { const dx = (x - s.ox) / S0, dy = (y - s.oy) / S0; return [dx, dy + car._off]; };
+  const hub = i => [s.ox + [-104, 104][i] * S0, s.oy + (-52 - car._off) * S0];
+  function apply(id, x, y, tap) {
+    if (tab === 'body') { cfg.body = id; Kit.sfx.snap(); change(); return true; }
+    if (tab === 'wheel') { let i = nextW; if (!tap) i = hypot(x - hub(0)[0], y - hub(0)[1]) < hypot(x - hub(1)[0], y - hub(1)[1]) ? 0 : 1; else nextW = 1 - nextW; cfg.w[i] = id; cfg.wc && (cfg.wc[i] = null); spin[i] = 6; Z.clank(i * 3); burst(...hub(i), 14); change(WHEELS[id].say); return true; }
+    if (tab === 'deco') { const D = DECOS[id]; let [lx, ly] = tap ? [D.dx + random() * 30 - 15, D.dy] : local(x, y); if (tap) ly = max(ly, car.y0 - 20); cfg.deco.push({ t: id, x: round(clamp(lx, car.x0 - 40, car.x1 + 40)), y: round(clamp(ly, car.y0 - 60, -50)) }); if (cfg.deco.length > 8) cfg.deco.shift(); Z.clank(cfg.deco.length); change(D.say); const d = cfg.deco.at(-1); burst(s.ox + d.x * S0, s.oy + (d.y - car._off) * S0, 14); return true; }
+    if (id === 'stripe' || id === 'dot') cfg.pat = cfg.pat === id ? '' : id; else { const w = !tap && [0, 1].find(i => hypot(x - hub(i)[0], y - hub(i)[1]) < 60 * S0); if (w === 0 || w === 1) { cfg.wc ||= [null, null]; cfg.wc[w] = id; } else { cfg.col = id; } }
+    Kit.tone({ freq: 300, to: 700, d: .2, v: .2 }); Z.puff(); burst(tap ? s.ox : x, tap ? s.oy - 150 * S0 : y, 24, { cols: [id[0] === '#' ? id : W0], sp: 380 }); change(); return true;
+  }
+  function saveCar() { const j = JSON.stringify(cfg), i = save.cars.findIndex(c => JSON.stringify(c) === j); if (i >= 0) save.cars.splice(i, 1); save.cars.push(JSON.parse(j)); while (save.cars.length > 12) save.cars.shift(); persist(); }
+  const s = {
+    get cfg() { return cfg; }, get cells() { return cells; }, hub, get tab() { return tab; },
+    layout() {
+      const port = H > W; s.bh = port ? clamp(H * .24, 220, 300) : clamp(H * .19, 124, 170); s.by = H - s.bh; s.oy = s.by - (port ? 150 : 74); s.ox = W / 2; S0 = min((W - (port ? 120 : 420)) / 460, (s.oy - (port ? 230 : 60)) / 400, 1.5);
+      const r = 42, tx = port ? i => W / 2 - 84 + (i - 1.5) * 104 : () => 160, ty = port ? () => s.by - 58 : i => s.by - 70 - (3 - i) * 98 - 0;
+      btns = [btn('menu', 54, 146, 42, W0, 'menu', () => go('menu'))]; TABS.forEach((t, i) => { const b = btn(t, tx(i), ty(i), r, W0, t, () => { tab = t; layoutCells(); s.pick(); }); b.tab = t; btns.push(b); });
+      const gx = port ? W - 90 : W - 110; btns.push(btn('go', gx, port ? s.by - 76 : s.by - 90, port ? 66 : 76, R, 'play', () => { saveCar(); say('出发！看它怎么跑！'); go('drive', { cfg: JSON.parse(JSON.stringify(cfg)) }); }), btn('dice', port ? 54 : W - 110, port ? 352 : s.by - 226, 46, Y, 'dice', () => s.dice()), btn('cam', port ? 54 : W - 110, port ? 250 : s.by - 336, 42, W0, 'cam', () => { saveCar(); flash = 1; fly = 1; Kit.noise({ d: .08, v: .2, freq: 3000 }); Kit.sfx.ding(); say('放进展厅啦！'); }), btn('gallery', W - 54, 146, 42, W0, 'frame', () => go('gallery'))); btns.find(b => b.id === 'go').beat = 1; s.pick(); layoutCells();
+      bg = layer(W, H, g => {
+        const n = min(W, H), hue = '#D9A070'; wall(g, hue, { wx: .2 }); const cy = s.oy - n * .2, r = n * .34; onlyShadow(g, DPR(), 30, al(PLUM, .35), 16, 24, g => disc(g, '#000', s.ox, cy, r)); flat(g, '#EBC58E', s.ox, cy, r, .4); g.fillStyle = lin(g, 0, s.oy, 0, s.by, '#B9795F', '#A0656A'); g.fillRect(0, s.oy + 9, W, s.by - s.oy); foliage(g, -n * .1, -n * .12, n / 820 * .95, .17, 5);
+        const w = 540 * S0; g.fillStyle = al(PLUM, .2); g.beginPath(); g.ellipse(s.ox + 26, s.oy + 34, w * .52, 22, 0, 0, TAU); g.fill(); g.fillStyle = lin(g, s.ox - w / 2, 0, s.ox + w / 2, 0, '#F9EAD0', '#EAD0AE', '#B98274'); g.beginPath(); g.roundRect(s.ox - w / 2, s.oy, w, 18, 9); g.fill(); g.fillStyle = 'rgba(255,250,232,.8)'; g.fillRect(s.ox - w / 2 + 9, s.oy, w - 18, 2); g.fillStyle = lin(g, s.ox - w * .2, 0, s.ox + w * .2, 0, '#C48A6C', '#8C5362'); g.beginPath(); g.moveTo(s.ox - w * .16, s.oy + 18); g.lineTo(s.ox + w * .16, s.oy + 18); g.lineTo(s.ox + w * .22, s.by); g.lineTo(s.ox - w * .22, s.by); g.fill();
+        g.fillStyle = lin(g, 0, s.by - 30, 0, s.by, al(PLUM, 0), al(PLUM, .25)); g.fillRect(0, s.by - 30, W, 30); g.fillStyle = lin(g, 0, s.by, W * .2, H, '#FCF1DC', '#F3E0C3', '#DDB9A2'); g.fillRect(0, s.by, W, s.bh); g.fillStyle = 'rgba(255,253,244,.9)'; g.fillRect(0, s.by, W, 2); g.save(); g.translate(W / 2, s.by + s.bh / 2); shade(g, W, s.bh, .2, .2); g.restore();
+      });
+    },
+    pick() { for (const b of btns) if (b.tab) b.sel = b.tab === tab; },
+    dice() { const k = o => pick(Object.keys(o)); cfg = { body: k(BODIES), col: pick(PAINTS.slice(0, 7)), pat: random() < .4 ? pick(['stripe', 'dot']) : '', w: [k(WHEELS), k(WHEELS)], deco: [] }; const n = 1 + floor(random() * 3), b = carFrom(cfg), used = new Set(); for (let i = 0; i < n; i++) { const t = k(DECOS); if (used.has(t)) continue; used.add(t); cfg.deco.push({ t, x: DECOS[t].dx, y: max(DECOS[t].dy, b.y0 - 20) }); } Z.ratchet(); Z.boing(); burst(s.ox, s.oy - 140 * S0, 30, { sp: 420 }); change('变变变！'); spin = [9, 9]; },
+    draw(g, dt) {
+      g.drawImage(bg, 0, 0, W, H); idle += dt; hopT = max(0, hopT - dt * 2.4); const ex = car.wheels.map(p => { let m = 0; const q = WHEELS[p.wt]; for (const [, y] of q.pts) m = max(m, y); return m * p.R; }); const dy0 = ex[0], dy1 = ex[1]; car._off = 0; const off = -52 + (dy0 + dy1) / 2; tilt += (atan2(dy0 - dy1, 208) - tilt) * min(1, dt * 10); s.off = (s.off ?? off) + (off - (s.off ?? off)) * min(1, dt * 10); car._off = s.off;
+      for (const i of [0, 1]) { spin[i] *= Math.exp(-dt * 3); s['a' + i] = (s['a' + i] || 0) + spin[i] * dt; if (spin[i] < .5) { const n = TAU / (WHEELS[cfg.w[i]].faces || 4), q = round(s['a' + i] / n) * n; s['a' + i] += (q - s['a' + i]) * min(1, dt * 8); } }
+      const h = sin(hopT * PI) * 34; g.save(); g.beginPath(); g.rect(0, s.oy, W, 18); g.clip(); caster(g, car, s.ox, s.oy + 4, S0, 0, .34 * (1 - h / 60)); g.restore(); g.save(); g.translate(s.ox, s.oy - h - pulse() * 3); const sq = 1 + sin(hopT * TAU) * .05; g.scale(S0 / sq, S0 * sq); g.translate(0, -s.off); g.translate(0, -52); g.rotate(tilt); g.translate(0, 52); drawCar(g, car, { q: S0 * DPR(), t: T, wheels: [{ e: 0, phi: s.a0 }, { e: 0, phi: s.a1 }] }); g.restore();
+      for (const c of cells) { const on = (tab === 'body' && cfg.body === c.id) || (tab === 'paint' && (cfg.col === c.id || cfg.pat === c.id)) || (tab === 'wheel' && cfg.w.includes(c.id)); c.p = max(0, (c.p || 0) - dt * 4); if (on) disc(g, R, c.x, c.y + c.r + 3, 3.5); if (![...drag.values()].some(d => d.c === c && d.live)) s.icon(g, c.id, c.x, c.y, c.r * (1 + sin(c.p * PI) * .14)); }
+      drawParts(g);
+      for (const [id, d] of drag) { const f = ptr.get(id); if (!f) { drag.delete(id); continue; } if (d.c) { if (f.moved > 14) d.live = 1; if (d.live) { d.y = f.y - 54; d.x = f.x; if (tab === 'wheel') for (const i of [0, 1]) { const [hx, hy] = hub(i); g.strokeStyle = W0; g.lineWidth = 6; g.setLineDash([12, 9]); g.lineDashOffset = -T * 40; g.beginPath(); g.arc(hx, hy, 74 * S0, 0, TAU); g.stroke(); g.setLineDash([]); } s.icon(g, d.c.id, d.x, d.y, tab === 'body' ? 90 : tab === 'paint' ? 40 : 62 * S0); } } else { const q = cfg.deco[d.i]; if (q) { const [lx, ly] = local(f.x, f.y - 30); q.x = lx; q.y = ly; } } }
+      if (idle > 6 && !drag.size) { const c = cells[floor(idle / 2.4) % cells.length], t = idle % 2.4; hand(g, c.x + 6, c.y + 8, t > .8 && t < 1.3 ? 1 : 0, min(1, t * 4, (2.4 - t) * 4)); }
+      if (fly) { fly -= dt * 1.4; const t = 1 - max(0, fly), e = smooth(t), b = btns.find(b => b.id === 'gallery'); g.save(); g.translate(lerp(s.ox, b.x, e), lerp(s.oy - 160 * S0, b.y, e)); g.rotate(e * .5); const k = lerp(1, .1, e); g.scale(k, k); box(g, '#FCF1DC', 0, 0, 480 * S0, 400 * S0, 4); g.scale(S0 * .85, S0 * .85); g.translate(0, 170); drawCar(g, car, { q: S0 * DPR(), t: 1 }); g.restore(); if (fly <= 0) { fly = null; b.p = 1; Kit.sfx.pop(); } }
+      if (flash > 0) { flash -= dt * 4; g.globalAlpha = clamp(flash, 0, 1); g.fillStyle = W0; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+      if (s.intro > 0) s.intro -= dt; else if (s.intro !== undefined) { s.intro = undefined; say('随便拼，造一辆怪车！'); }
+    },
+    intro: .8,
+    icon(g, id, x, y, r) {
+      g.save(); g.translate(x, y);
+      if (tab === 'body') { const b = thumbs[id] ||= finish({ parts: BODIES[id].parts([R, Y, B, P, Y, B, R, B][Object.keys(BODIES).indexOf(id)]), keepY: 1 }); const k = r * 1.66 / max(b.bw, b.bh * 1.05); g.scale(k, k); g.translate(-b.cx, (-b.y0 + 50) / 2); g.save(); g.globalAlpha = .22; g.translate(18, 22); blit(g, silh(b), b.cx, -b.bh / 2); g.restore(); drawCar(g, b, { q: 1.1, t: 1 }); }
+      else if (tab === 'wheel') { const p = wcache[id] ||= wheelPart(id, 0, 0); const k = r / 70; g.scale(k, k); g.save(); g.globalAlpha = .34; g.translate(7, 11); blit(g, partShadow(p, 1)); g.restore(); spr(g, p, k * DPR()); }
+      else if (tab === 'deco') { g.scale(r / 70, r / 70); if (id === 'balloon') g.translate(0, 8); if (id === 'beam') { g.beginPath(); g.rect(-60, -60, 150, 120); g.clip(); } DECOS[id].draw(g, T, 0); }
+      else { const k = r * .62, pt = id === 'stripe' || id === 'dot', c = pt ? cfg.col : id; const im = icoS['paint' + id + c] ||= sprite(170, 170, 1.4, g => { onlyShadow(g, 1.4, 12, al(PLUM, .45), 5, 9, g => disc(g, '#000', 0, 0, 58)); g.save(); g.beginPath(); g.arc(0, 0, 60, 0, TAU); g.clip(); g.fillStyle = c; g.fillRect(-70, -70, 140, 140); const u = c === W0 ? R : W0; if (id === 'dot') for (let a = -2; a < 3; a++) for (let b = -2; b < 3; b++) disc(g, u, a * 32 + (b % 2 ? 16 : 0), b * 28, 8); if (id === 'stripe') for (let a = -4; a < 4; a++) poly(g, u, a * 40, 60, a * 40 + 17, 60, a * 40 + 77, -60, a * 40 + 60, -60); g.fillStyle = lin(g, -30, -60, 30, 60, 'rgba(255,230,190,.4)', 'rgba(90,40,80,0)', 'rgba(74,28,72,.44)'); g.fillRect(-70, -70, 140, 140); shade(g, 120, 120, .4, .2); g.restore(); }); g.scale(k / 60, k / 60); blit(g, im); }
+      g.restore();
+    },
+    down(p) {
+      idle = 0; const c = cells.find(c => abs(p.x - c.x) < max(46, c.r + 6) && abs(p.y - c.y) < max(46, c.r + 8)); if (c) { c.p = 1; drag.set(p.id, { c }); Kit.sfx.pop(); return; }
+      const [lx, ly] = local(p.x, p.y); let bi = -1, bd = 58; cfg.deco.forEach((d, i) => { const q = hypot(d.x - lx, d.y - ly); if (q < bd && ![...drag.values()].some(o => o.i === i)) { bd = q; bi = i; } }); if (bi >= 0) { drag.set(p.id, { i: bi, d: cfg.deco[bi] }); Kit.sfx.pop(); return; }
+      for (const i of [0, 1]) { const [hx, hy] = hub(i); if (hypot(p.x - hx, p.y - hy) < 66 * S0) { spin[i] = 14; Z.ratchet(); return; } }
+      if (abs(lx) < 220 && ly > car.y0 - 20 && ly < 0) { hopT = 1; Kit.sfx.horn(); return; } Kit.sfx.tap(); burst(p.x, p.y, 8);
+    },
+    up(p, cancel) {
+      const d = drag.get(p.id); if (!d) return; drag.delete(p.id); if (d.c) { if (cancel) return; if (p.moved < 14) apply(d.c.id, 0, 0, 1); else { const [lx, ly] = local(p.x, p.y - 54); if (abs(lx) < 330 && ly > car.y0 - 110 && ly < 60) apply(d.c.id, p.x, p.y - 54, 0); else { Kit.sfx.oops(); burst(p.x, p.y - 54, 10); } } return; }
+      const q = cfg.deco.indexOf(d.d); if (q < 0) return; if (!cancel && p.moved < 14) { hopT = 1; Kit.sfx.pop(); } const o = d.d; if (abs(o.x) > 300 || o.y > 20 || o.y < car.y0 - 110) { cfg.deco.splice(q, 1); Z.puff(); burst(p.x, p.y, 14); change(); } else { o.x = round(o.x); o.y = round(min(o.y, -40)); save.cur = cfg; persist(); Z.clonk(.6); }
+    },
+  };
+  return s;
+};
+
+// ───────────────────────── 展厅 ─────────────────────────
+SCENES.gallery = () => {
+  let bg, fr = []; const s = {
+    get fr() { return fr; },
+    layout() {
+      const port = H > W, cols = port ? 3 : 4, rows = port ? 4 : 3, m = port ? 40 : 118, top = port ? 210 : 46, gap = 26, cw = (W - m * 2 - gap * (cols - 1)) / cols, ch = (H - top - 60 - gap * (rows - 1)) / rows; const list = [...save.cars].reverse();
+      fr = Array.from({ length: 12 }, (_, i) => ({ i, cfg: list[i], x: m + (i % cols) * (cw + gap) + cw / 2, y: top + floor(i / cols) * (ch + gap) + ch / 2, w: cw, h: ch, v: list[i] && carFrom(list[i]), k: 0 }));
+      btns = [btn('menu', 54, 146, 42, W0, 'menu', () => go('menu')), btn('make', W - 54, 146, 42, Y, 'wrench', () => go('invent'))];
+      const ink = ['#F2E4CB', '#E9C3A4', '#C9D3C6', '#E8CB8E', '#DDB0A6'];
+      bg = layer(W, H, g => { wall(g, '#8FA39F', { wx: .06 }); fr.forEach((f, i) => { const c = ink[(i * 3 + floor(i / 4)) % 5]; onlyShadow(g, DPR(), 20, al('#2A2440', .5), 12, 18, g => box(g, '#000', f.x, f.y, f.w, f.h, 3)); box(g, lin(g, f.x - f.w / 2, f.y - f.h / 2, f.x + f.w / 2, f.y + f.h / 2, '#C99A72', '#9A6650', '#6E4048'), f.x, f.y, f.w, f.h, 3); box(g, '#FBF2E1', f.x, f.y, f.w - 14, f.h - 14); const w = f.w - 44, h = f.h - 44; g.save(); g.beginPath(); g.rect(f.x - w / 2, f.y - h / 2, w, h); g.clip(); g.fillStyle = lin(g, f.x, f.y - h / 2, f.x + w * .3, f.y + h / 2, mix(c, '#FFF6E4', .4), c, mix(c, PLUM, .2)); g.fillRect(f.x - w, f.y - h, w * 2, h * 2); g.fillStyle = mix(c, PLUM, .22); g.fillRect(f.x - w, f.y + h * .27, w * 2, h); g.translate(f.x, f.y); shade(g, w, h, .2, .2); g.restore(); }); foliage(g, W - min(W, H) * .5, -30, min(W, H) / 820 * .8, .14, 6); });
+    },
+    draw(g, dt) {
+      g.drawImage(bg, 0, 0, W, H); for (const f of fr) { f.k = max(0, f.k - dt * 2); const q = min((f.w - 70) / 460, (f.h - 66) / 400), gy = f.y + (f.h - 44) * .27; if (f.v) { let m = 0; for (const p of f.v.wheels) for (const [, y] of WHEELS[p.wt].pts) m = max(m, y * p.R); g.save(); g.beginPath(); g.rect(f.x - f.w / 2 + 22, f.y - f.h / 2 + 22, f.w - 44, f.h - 44); g.clip(); caster(g, f.v, f.x, gy, q, 0, .32); g.translate(f.x, gy - sin(f.k * PI) * 16); g.scale(q, q); g.translate(0, 52 - m); drawCar(g, f.v, { q: q * DPR(), t: T + f.i }); g.restore(); } else { g.strokeStyle = al(PLUM, .28); g.lineWidth = 2; g.lineCap = 'round'; st(g, f.x - 11, f.y - 8, f.x + 11, f.y - 8); st(g, f.x, f.y - 19, f.x, f.y + 3); } }
+      drawParts(g);
+    },
+    down(p) { for (const f of fr) if (abs(p.x - f.x) < f.w / 2 && abs(p.y - f.y) < f.h / 2) { f.k = 1; Kit.sfx.pop(); if (f.v) say('就是它！'); go('invent', f.cfg ? { cfg: f.cfg } : undefined); return; } Kit.sfx.tap(); burst(p.x, p.y, 8); },
+  }; return s;
+};
+
+// ───────────────────────── 输入 ─────────────────────────
+const ptr = new Map();
+addEventListener('pointerdown', e => { const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0 }; ptr.set(p.id, p); if (wipe || !scene) return; const b = hitBtn(p.x, p.y); if (b) { p.b = b; b.p = 1; Kit.sfx.tap(); b.on(); return; } scene.down?.(p); });
+addEventListener('pointermove', e => { const p = ptr.get(e.pointerId); if (!p) return; p.x = e.clientX; p.y = e.clientY; p.moved = max(p.moved, hypot(p.x - p.sx, p.y - p.sy)); });
+const lift = c => e => { const p = ptr.get(e.pointerId); if (!p) return; if (!c) { p.x = e.clientX; p.y = e.clientY; } ptr.delete(e.pointerId); if (!p.b) scene?.up?.(p, c); };
+addEventListener('pointerup', lift(false)); addEventListener('pointercancel', lift(true));
+const dropAll = () => { for (const p of [...ptr.values()]) { ptr.delete(p.id); if (!p.b) scene?.up?.(p, true); } };
+addEventListener('blur', dropAll); document.addEventListener('visibilitychange', () => { if (document.hidden) { dropAll(); engine(false); } });
+
+// ───────────────────────── 启动 ─────────────────────────
+g = Kit.canvas(cvs, (w, h) => { W = w; H = h; scene?.layout(); atmos(); });
+setScene('title');
+let frameMs = 0;
+Kit.loop((dt, tot) => {
+  T = tot; const t0 = performance.now(); tickMusic(); tickParts(dt); scene.draw(g, dt); for (const b of btns) drawBtn(g, b); if (wipe) drawWipe(g, dt); frameMs = lerp(frameMs, performance.now() - t0, .05);
+});
+// 测试用
+window.__test = {
+  V, save, get scene() { return sceneName; }, get s() { return scene; }, get busy() { return !!wipe; }, get btns() { return btns.map(b => ({ id: b.id, x: b.x, y: b.y, r: b.r })); }, get ms() { return frameMs; },
+  jump(name, arg) { wipe = null; setScene(name, arg); },
+  // 传送带上能拿的零件：起点和（考虑抬高后的）手指终点
+  pieces() { const s = scene; return s.items.filter(i => i.st === 'belt' && i.vis && !i.extra && abs(i.x - i.tx) < 6).map(i => { const q = s.freeSlot(i)[0]; return { x: i.x, y: i.y, ok: s.okRot(i), tx: s.sx(q.p), ty: s.sy(q.p) + s.liftOf(i) }; }); },
+  sheet(ids) { cancelAnimationFrame(0); wipe = null; sceneName = 'sheet'; btns = []; scene = { layout() {}, draw(g) { box(g, '#EFD9BC', W / 2, H / 2, W, H); const c = 4, r = Math.ceil(ids.length / c); ids.forEach((v, i) => { if (typeof v === 'number') v = V[v]; const cw = W / c, ch = H / r, q = min((cw - 30) / v.bw, (ch - 40) / v.bh); g.save(); g.translate(cw * (i % c + .5), ch * (floor(i / c) + 1) - 14); g.scale(q, q); g.translate(-v.cx, 0); caster(g, v, 0, 0, 1, 0, .3); drawCar(g, v, { q: q * DPR(), t: 1 }); g.restore(); }); } }; },
+  carFrom, BODIES, WHEELS, DECOS,
+};
+</script>
+</body>
+</html>

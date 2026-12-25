@@ -1,0 +1,1389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>停车场大挪移</title>
+<style>
+  :root { --ui: clamp(80px, 10.4vmin, 96px); --ink: #4a3b3a; --paper: rgba(255, 250, 241, .7); --lift: 0 8px 22px rgba(74, 44, 60, .16); --ease: cubic-bezier(.22, 1, .36, 1); }
+  body { background: #f0c4a8; font-family: "PingFang SC", -apple-system, sans-serif; color: var(--ink); }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 42% 40%, transparent 52%, rgba(60, 34, 70, .2) 118%); }
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+  .hide { display: none !important; }
+  button { all: unset; box-sizing: border-box; pointer-events: auto; cursor: pointer; touch-action: none; position: relative; transition: transform .45s var(--ease), background .3s; }
+  button.down { transform: scale(.9); transition-duration: .06s; }
+  .round { display: grid; place-items: center; border-radius: 50%; background: var(--paper); box-shadow: var(--lift); }
+  .round svg { width: 42%; height: 42%; pointer-events: none; }
+  svg { fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+  .ui { width: var(--ui); height: var(--ui); }
+
+  /* 开始画面 */
+  #title { transition: opacity .5s; }
+  #title h1 { position: absolute; left: 0; right: 0; top: max(8.5vh, 40px); margin: 0; text-align: center; font-weight: 500; font-size: clamp(34px, 5.6vmin, 58px); letter-spacing: .34em; text-indent: .34em; color: #5d3a3f; animation: rise 1.6s var(--ease) both .2s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px) } }
+  #play { position: absolute; left: 50%; bottom: max(6.5vh, 34px); width: clamp(116px, 17vmin, 150px); height: clamp(116px, 17vmin, 150px); margin-left: calc(clamp(116px, 17vmin, 150px) / -2); background: rgba(255, 250, 241, .92); animation: breathe 2.6s ease-in-out infinite; }
+  #play svg { fill: var(--ink); width: 34%; height: 34%; margin-left: 6%; }
+  @keyframes breathe { 50% { box-shadow: 0 8px 22px rgba(74, 44, 60, .16), 0 0 0 16px rgba(255, 250, 241, .28) } }
+  @media (orientation: portrait) { #title h1 { top: 15vh; } #play { bottom: 11vh; } }
+
+  /* 游戏里的按钮：半透明纸片 */
+  #hud .bl { position: absolute; left: 18px; bottom: 18px; display: flex; gap: 12px; }
+  #hud .br { position: absolute; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 12px; }
+  #lvno { position: absolute; left: 0; right: 0; bottom: 13%; text-align: center; font-size: 14px; font-weight: 500; opacity: .75; }
+  #bLevels svg { width: 32%; height: 32%; transform: translateY(-20%); }
+  @media (orientation: portrait) { #hud .br { flex-direction: row; } }
+  .dim { opacity: .4; }
+  #hand { position: fixed; left: 0; top: 0; width: 104px; height: 104px; pointer-events: none; opacity: 0; will-change: transform; filter: drop-shadow(10px 14px 8px rgba(60, 34, 70, .32)); }
+  #hand svg { width: 100%; height: 100%; fill: #fffaf1; stroke: rgba(74, 59, 58, .28); stroke-width: .5; }
+
+  /* 过关 */
+  #win .stars { position: absolute; top: max(5vh, 24px); left: 0; right: 0; display: flex; justify-content: center; }
+  #win .stars img { width: min(23vmin, 180px); height: min(23vmin, 180px); animation: star 1s var(--ease) both; filter: drop-shadow(8px 14px 10px rgba(60, 34, 70, .25)); }
+  #win .stars img + img { animation-delay: .18s; }
+  @keyframes star { from { transform: translateY(40px) scale(.2) rotate(-50deg); opacity: 0 } }
+  #win .row { position: absolute; bottom: max(4.5vh, 26px); left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 28px; animation: rise .8s var(--ease) both; }
+  #next { width: clamp(116px, 17vmin, 150px); height: clamp(116px, 17vmin, 150px); background: rgba(255, 250, 241, .95); animation: breathe 1.8s ease-in-out infinite; }
+
+  /* 新收藏 */
+  #gift { pointer-events: auto; background: radial-gradient(circle at 50% 44%, #fff3dc 0, #f6d3b4 48%, #dba096 100%); display: flex; align-items: center; justify-content: center; }
+  #gift img { width: min(74vmin, 640px); animation: star 1.2s var(--ease) both; filter: drop-shadow(26px 34px 20px rgba(110, 52, 70, .28)); }
+  #gift button { position: absolute; bottom: 6vh; left: 50%; width: 128px; height: 128px; margin-left: -64px; background: rgba(255, 250, 241, .92); }
+
+  /* 选关 */
+  #levels { pointer-events: auto; background: linear-gradient(155deg, #f8e6cf, #eec4ab 70%, #d9a49c); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 12px; box-sizing: border-box; }
+  #levels .top { display: flex; gap: 20px; height: 84px; }
+  #levels .top button { width: 84px; height: 84px; }
+  #grid { --c: 8; --r: 6; --s: min(calc((100vw - 48px) / var(--c) - 10px), calc((100vh - 132px) / var(--r) - 10px), 118px); display: grid; grid-template-columns: repeat(var(--c), var(--s)); gap: 10px; }
+  @media (orientation: portrait) { #grid { --c: 6; --r: 8; } }
+  .tile { width: var(--s); height: var(--s); border-radius: 22%; background: var(--bg); box-shadow: 0 5px 14px rgba(110, 52, 60, .13); }
+  .tile img { position: absolute; left: 7%; top: 1%; width: 86%; height: 86%; pointer-events: none; }
+  .tile b { position: absolute; left: 12%; bottom: 7%; font-size: calc(var(--s) * .155); font-weight: 500; opacity: .7; }
+  .tile i { position: absolute; right: 9%; bottom: 8%; display: flex; gap: 1px; }
+  .tile i svg { width: calc(var(--s) * .17); height: calc(var(--s) * .17); stroke: none; fill: #d99a34; }
+  .tile svg.mark { position: absolute; right: 9%; top: 9%; width: 24%; height: 24%; opacity: .75; }
+  .tile.now { box-shadow: 0 0 0 5px rgba(255, 250, 241, .95), 0 10px 24px rgba(110, 52, 60, .25); }
+  #back { position: absolute; left: 18px; bottom: 18px; }
+  #wipe { position: fixed; left: 50%; top: 50%; width: 100px; height: 100px; margin: -50px; border-radius: 50%; background: #f6e3cc; transform: scale(0); pointer-events: none; z-index: 50; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="vignette"></div>
+<div id="title" class="layer"><h1>停车场大挪移</h1><button id="play" class="round" aria-label="开始"></button></div>
+<div id="hud" class="layer hide">
+  <div class="bl"><button id="bLevels" class="ui round" aria-label="选关"><span id="lvno"></span></button></div>
+  <div class="br"><button id="bHint" class="ui round" aria-label="提示"></button><button id="bUndo" class="ui round" aria-label="撤销"></button><button id="bReset" class="ui round" aria-label="重来"></button></div>
+</div>
+<div id="win" class="layer hide"><div class="stars"></div><div class="row"><button id="again" class="ui round" aria-label="再玩一次"></button><button id="next" class="round" aria-label="下一关"></button><button id="toShelf" class="ui round" aria-label="展示架"></button></div></div>
+<div id="shelfUi" class="layer hide"><button id="back" class="ui round" aria-label="返回"></button></div>
+<div id="levels" class="layer hide"><div class="top"><button id="lBack" class="round" aria-label="返回"></button><button id="lEndless" class="round" aria-label="无尽"></button><button id="lShelf" class="round" aria-label="展示架"></button></div><div id="grid"></div></div>
+<div id="gift" class="layer hide"><img alt=""><button id="giftOk" class="round" aria-label="继续"></button></div>
+<div id="hand"></div>
+<div id="wipe"></div>
+
+<script src="../kit.js"></script>
+<script src="../three.min.js"></script>
+<script>
+'use strict';
+/*SOLVER-BEGIN  tools/parking-gen.mjs 会原样取出这一段，保证离线验证和页面提示用的是同一个求解器 */
+const OUT = 7; // 已经开出闸门
+// 关卡：m 字符画（同字母 = 同一辆车）；g 哪辆车从哪边出去（按键名顺序放行）；p 回家车位（沿车身方向的坐标）；r 铁轨行
+function parseLevel(L) {
+  const rows = L.m.split('|'), h = rows.length, w = rows[0].length, at = {};
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') (at[ch] ||= []).push([x, y]); }));
+  const gates = Object.keys(L.g || {}).sort();
+  const cars = Object.keys(at).sort().map(id => {
+    const xs = at[id].map(c => c[0]), ys = at[id].map(c => c[1]), x = Math.min(...xs), y = Math.min(...ys);
+    const cw = Math.max(...xs) - x + 1, ch = Math.max(...ys) - y + 1, side = L.g?.[id];
+    const v = cw === ch ? side === 'u' || side === 'd' : ch > cw; // 飞机占 2x2，看出口定方向
+    return { id, v, len: v ? ch : cw, wid: v ? cw : ch, c: v ? x : y, p: v ? y : x, max: (v ? h : w) - (v ? ch : cw),
+      gate: side ? (side === 'r' || side === 'd' ? 1 : -1) : 0, side, turn: gates.indexOf(id), home: L.p?.[id] ?? null };
+  });
+  return { w, h, cars, rails: L.r || [], type: L.t };
+}
+function isSolved(P, ps) {
+  for (let i = 0; i < ps.length; i++) {
+    const c = P.cars[i], p = ps[i];
+    if (c.gate && p !== OUT) return false;
+    if (c.home !== null && p !== c.home) return false;
+    for (const r of P.rails) if (p !== OUT && (c.v ? p <= r && r < p + c.len : c.c === r)) return false;
+  }
+  return true;
+}
+function turnOk(P, ps, i) { const t = P.cars[i].turn; return P.cars.every((c, j) => c.turn < 0 || c.turn >= t || ps[j] === OUT); }
+function eachMove(P, ps, grid, fn) {
+  grid.fill(0);
+  const { w, h, cars } = P;
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i], p = ps[i]; if (p === OUT) continue;
+    for (let a = 0; a < c.len; a++) for (let b = 0; b < c.wid; b++) grid[c.v ? (p + a) * w + c.c + b : (c.c + b) * w + p + a] = 1;
+  }
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i], p = ps[i]; if (p === OUT) continue;
+    for (const d of [-1, 1]) {
+      const end = c.v ? h : w;
+      let q = p;
+      for (;;) {
+        const front = d > 0 ? q + c.len : q - 1;
+        if (front < 0 || front >= end) { if (c.gate === d && turnOk(P, ps, i)) fn(i, OUT); break; }
+        let free = true;
+        for (let b = 0; b < c.wid; b++) if (grid[c.v ? front * w + c.c + b : (c.c + b) * w + front]) free = false;
+        if (!free) break;
+        q += d; fn(i, q);
+      }
+    }
+  }
+}
+// 广度优先：一次拖动算一步。返回 {dist, path:[{i,to}], seen}；写成生成器，页面里每帧只算几毫秒
+function* solveGen(P, start) {
+  const key = ps => { let k = 0; for (const p of ps) k = k * 8 + p; return k; };
+  const S = [start.slice()], from = [-1], mv = [null], seen = new Set([key(start)]), grid = new Uint8Array(P.w * P.h);
+  if (isSolved(P, start)) return { dist: 0, path: [], seen: 1 };
+  for (let q = 0; q < S.length; q++) {
+    if (q % 150 === 149) yield;
+    const ps = S[q]; let goal = -1;
+    eachMove(P, ps, grid, (i, to) => {
+      if (goal >= 0) return;
+      const n = ps.slice(); n[i] = to; const k = key(n);
+      if (seen.has(k)) return;
+      seen.add(k); S.push(n); from.push(q); mv.push({ i, to });
+      if (isSolved(P, n)) goal = S.length - 1;
+    });
+    if (goal >= 0) { const path = []; for (let s = goal; from[s] >= 0; s = from[s]) path.unshift(mv[s]); return { dist: path.length, path, seen: S.length }; }
+  }
+  return null;
+}
+function solve(P, start = P.cars.map(c => c.p)) { const it = solveGen(P, start); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+/*SOLVER-END*/
+
+/*LEVELS-BEGIN 由 tools/parking-gen.mjs 生成并逐关验证；n = 最少步数（含主角开出去那一步） */
+const LEVELS = [
+  {t:'exit',m:'...|..A|XXA',g:{X:'r'},n:2},
+  {t:'exit',m:'...A|XX.A|....|....',g:{X:'r'},n:2},
+  {t:'exit',m:'XXA.|..A.|..A.|....',g:{X:'r'},n:2},
+  {t:'exit',m:'.X..|.X..|....|AA..',g:{X:'d'},n:2},
+  {t:'exit',m:'BB..|...A|XX.A|CC..',g:{X:'r'},n:2},
+  {t:'ambulance',m:'....|XXA.|..A.|....',g:{X:'r'},n:2},
+  {t:'home',m:'Y...|Y...|....|RR..',p:{R:2,Y:1},n:2},
+  {t:'rail',m:'.A..|.A..|....|..BB',r:[1],n:1},
+  {t:'order',g:{1:'r',2:'l'},m:'....|....|2211|....',n:2},
+  {t:'exit',g:{X:'u'},m:'A...|ADDD|.C.X|.C.X',n:3},
+  {t:'plane',g:{X:'r'},m:'XXA.|XXA.|....|....',n:2},
+  {t:'home',p:{B:1,R:0,Y:1},m:'....|..RR|..B.|YYB.',n:3},
+  {t:'exit',g:{X:'u'},m:'.....|...C.|.AAC.|.X...|.XDDD',n:3},
+  {t:'ambulance',g:{X:'d'},m:'...X|...X|ACCC|A...',n:3},
+  {t:'rail',r:[2],m:'.EEE|.DDD|...A|CCCA',n:3},
+  {t:'exit',g:{X:'l'},m:'A....|A.E..|..E..|C.D..|C.DXX',n:4},
+  {t:'exit',g:{X:'u'},m:'.....|DDD..|AAC..|.XC..|.X...',n:4},
+  {t:'order',g:{1:'r',2:'r',3:'l'},m:'..A..|22A..|33A..|.....|11...',n:4},
+  {t:'ambulance',g:{X:'r'},m:'XX.D.|AAAD.|.ECCC|.E...|.....',n:4},
+  {t:'home',p:{B:1,R:1,Y:2},m:'AABYY|..B..|..C..|..C.R|....R',n:4},
+  {t:'exit',g:{X:'l'},m:'.DAXX|.DA..|.EAGG|.E.CC|.FFF.',n:5},
+  {t:'plane',g:{X:'r'},m:'D....|D.CC.|D....|XXA..|XXA..',n:3},
+  {t:'rail',r:[1],m:'F.AAA|F...C|EEDDC|.....|.....',n:4},
+  {t:'exit',g:{X:'u'},m:'.....|ECCDD|E.AAA|E...X|....X',n:5},
+  {t:'exit',g:{X:'u'},m:'D..AA|D.HGG|CFHEE|CF.X.|C..X.',n:6},
+  {t:'plane',g:{X:'r'},m:'.....|.A...|.ACCC|XX.D.|XX.D.',n:4},
+  {t:'order',g:{1:'r',2:'d',3:'l'},m:'.11.C|....C|33DDA|..2.A|..2..',n:5},
+  {t:'exit',g:{X:'d'},m:'..X...|..X...|CC....|EAAA.D|E..G.D|EFFG..',n:6},
+  {t:'home',p:{B:0,R:3,Y:1},m:'.EYBB|.EY.A|.ERRA|...D.|.CCD.',n:5},
+  {t:'ambulance',g:{X:'l'},m:'..DEXX|..DE.C|..DFFC|..AA.C|.....G|..HH.G',n:6},
+  {t:'rail',r:[3],m:'.....F|...AAF|.DD.CE|..G.CE|..G.HH|......',n:5},
+  {t:'exit',g:{X:'d'},m:'X...DG|X.AADG|CCH..G|..H...|..F...|EEF...',n:7},
+  {t:'exit',g:{X:'r'},m:'..DDD.|....FG|CCC.FG|.IIIH.|...AHE|XX.AHE',n:7},
+  {t:'home',p:{B:0,R:2,Y:2},m:'..R...|..R.BB|.CC..E|..AA.E|.DDYYE|......',n:6},
+  {t:'ambulance',g:{X:'d'},m:'...A.X|...A.X|HI.A..|HIFGGG|.CF.JJ|.CDDEE',n:8},
+  {t:'order',g:{1:'d',2:'r'},m:'.22FC.|.1EFC.|.1E.A.|.DD.A.|......|......',n:6},
+  {t:'rail',r:[3],m:'..HH..|.....I|.CEEGI|.CF.GI|.AF.DD|.AF...',n:6},
+  {t:'plane',g:{X:'r'},m:'DDD...|.FFCHA|XX.CHA|XX..E.|....E.|...GG.',n:6},
+  {t:'exit',g:{X:'d'},m:'.FJ..X|.FJ..X|.IIDDD|...CEE|.HAC..|.HAGG.',n:8},
+  {t:'exit',g:{X:'u'},m:'E...HH|EJJJII|CCGG..|AAKK..|.F.D.X|.F.D.X',n:9},
+  {t:'exit',g:{X:'r'},m:'K.IIJJ|K.A..D|.GA..D|.GAHFC|.GEHFC|XXEH.C',n:9},
+  {t:'order',g:{1:'r',2:'l',3:'r'},m:'22...E|...11E|.DDDFF|....AA|...CCC|...33.',n:7},
+  {t:'home',p:{B:2,R:4,Y:4},m:'BY....|BYDD.F|....EF|HHRREF|.AACC.|....GG',n:8},
+  {t:'rail',r:[2],m:'......|.EHH..|CEGFI.|CEGFI.|...A..|JJ.ADD',n:8},
+  {t:'ambulance',g:{X:'u'},m:'HHHAAJ|DDLLGJ|CCC.GE|.....E|X...FF|XKK.II',n:10},
+  {t:'plane',g:{X:'r'},m:'...DDD|..HH..|.FFG..|...G..|XX.CEA|XX.CEA',n:7},
+  {t:'exit',g:{X:'r'},m:'....HH|JJ...D|K.EEED|KII.CG|K.FACG|XXFACG',n:11},
+  {t:'exit',g:{X:'l'},m:'.GG..L|.HHCCL|.A...I|.AFF.I|EJK.XX|EJK.DD',n:13},
+];
+const ENDLESS = [
+  {t:'exit',g:{X:'r'},m:'XXA.|..A.|..A.|..CC',n:3},
+  {t:'rail',r:[2],m:'.DDD|.CCC|...A|...A',n:3},
+  {t:'exit',g:{X:'u'},m:'...C|AAAC|X.D.|X.D.',n:3},
+  {t:'home',p:{B:2,R:1,Y:1},m:'....|BB..|.Y..|.YRR',n:3},
+  {t:'ambulance',g:{X:'r'},m:'XXA.|..A.|CCA.|.DD.',n:3},
+  {t:'exit',g:{X:'d'},m:'...X|C..X|CAAA|....',n:3},
+  {t:'plane',g:{X:'d'},m:'XX..|XXA.|CCA.|....',n:3},
+  {t:'order',g:{1:'d',2:'r'},m:'AA22|..1.|..1.|.CC.',n:3},
+  {t:'exit',g:{X:'r'},m:'XXA.|..A.|CCA.|..DD',n:3},
+  {t:'rail',r:[2],m:'.CCC|.DDD|...A|...A',n:3},
+  {t:'exit',g:{X:'l'},m:'.CXX|.C..|.C..|.AA.',n:3},
+  {t:'home',p:{B:1,R:2,Y:0},m:'..R.|BBR.|..YY|....',n:3},
+  {t:'ambulance',g:{X:'u'},m:'...A|CCCA|X...|X...',n:3},
+  {t:'exit',g:{X:'r'},m:'.DD.|..A.|CCA.|XXA.',n:3},
+  {t:'plane',g:{X:'l'},m:'....|CC..|.AXX|.AXX',n:3},
+  {t:'order',g:{1:'d',2:'d'},m:'1..C|1..C|AA.2|...2',n:3},
+  {t:'exit',g:{X:'d'},m:'X...|X..A|CCCA|....',n:3},
+  {t:'rail',r:[2],m:'....|A.CC|A..D|EEED',n:3},
+  {t:'exit',g:{X:'u'},m:'C...|CAAA|...X|...X',n:3},
+  {t:'home',p:{B:2,R:1,Y:1},m:'.YRR|.Y..|BB..|....',n:3},
+  {t:'ambulance',g:{X:'l'},m:'.DCXX|.DC..|.DC..|AA...|.....',n:4},
+  {t:'exit',g:{X:'l'},m:'.AA..|.D...|.D...|.C...|.C.XX',n:4},
+  {t:'plane',g:{X:'r'},m:'XX.CD|XX.CD|...CD|..AAA|.....',n:4},
+  {t:'order',g:{1:'r',2:'d',3:'l'},m:'.C...|.C...|.2A..|.2A33|11A..',n:4},
+  {t:'exit',g:{X:'d'},m:'.X...|.XEE.|AAC..|..C..|..DDD',n:4},
+  {t:'rail',r:[3],m:'EEE..|.A...|.ADD.|.AC..|..C..',n:4},
+  {t:'exit',g:{X:'d'},m:'X....|XAA..|.....|DDC..|..C..',n:4},
+  {t:'home',p:{B:3,R:0,Y:2},m:'.....|....A|...BA|...BY|.RR.Y',n:4},
+  {t:'ambulance',g:{X:'u'},m:'...DD|.....|EEE.A|.X..A|.XCCC',n:4},
+  {t:'exit',g:{X:'l'},m:'.AD..|.ADXX|..D..|CC...|.....',n:4},
+  {t:'plane',g:{X:'r'},m:'XXA..|XXA..|C.A..|CDD..|CEE..',n:4},
+  {t:'order',g:{1:'l',2:'r',3:'d'},m:'..3..|113..|.AA22|.....|.....',n:4},
+  {t:'exit',g:{X:'r'},m:'XX.C.|.A.C.|.AEEE|..DDD|.....',n:4},
+  {t:'rail',r:[1],m:'D.A..|D.A..|FFEE.|...C.|...C.',n:4},
+  {t:'exit',g:{X:'r'},m:'XXC.D|..C.D|..A..|..A..|.....',n:4},
+  {t:'home',p:{B:3,R:3,Y:1},m:'.RYY.|.R.B.|AAAB.|.....|.....',n:4},
+  {t:'ambulance',g:{X:'d'},m:'X....|X.D..|..D..|..A..|CCA..',n:4},
+  {t:'exit',g:{X:'u'},m:'.....|DDDC.|AAAC.|X....|X....',n:4},
+  {t:'plane',g:{X:'d'},m:'...XX|...XX|.DCCC|.DAAA|.....',n:4},
+  {t:'order',g:{1:'d',2:'r',3:'l'},m:'.A...|.A.33|CC22.|...1.|...1.',n:5},
+  {t:'exit',g:{X:'l'},m:'..GGD|..F.D|..F.E|C.A.E|C.AXX',n:5},
+  {t:'rail',r:[2],m:'....C|..DDC|...EG|FFFEG|.HHAA',n:5},
+  {t:'exit',g:{X:'r'},m:'XX.F.|EEEF.|.G.CC|.GAAA|.DDD.',n:5},
+  {t:'home',p:{B:3,R:0,Y:1},m:'..CYY|..CR.|..BR.|..B..|DDAA.',n:5},
+  {t:'ambulance',g:{X:'r'},m:'....D|..E.D|XXE.A|....A|.CCFF',n:5},
+  {t:'exit',g:{X:'u'},m:'...D.|EEED.|..ACC|X.A..|X....',n:5},
+  {t:'plane',g:{X:'d'},m:'FF.XX|D..XX|D.EEE|A....|A.CC.',n:5},
+  {t:'order',g:{1:'l',2:'d',3:'r'},m:'A....|A33C.|D11C.|D.2C.|..2..',n:5},
+  {t:'exit',g:{X:'u'},m:'..C..|..C..|..ADD|E.AX.|EFFX.',n:5},
+  {t:'rail',r:[2],m:'.HHH.|DDDAC|.GFAC|.GFE.|...E.',n:5},
+  {t:'exit',g:{X:'u'},m:'...EE|C....|CFFDD|AG..X|AG..X',n:5},
+  {t:'home',p:{B:2,R:0,Y:1},m:'..C..|YYC.A|....A|....B|.RR.B',n:5},
+  {t:'ambulance',g:{X:'u'},m:'DD.E.|...E.|CCAAG|X...G|X.FFF',n:5},
+  {t:'exit',g:{X:'r'},m:'.FF..|DDE..|..EC.|..AC.|XXAC.',n:5},
+  {t:'plane',g:{X:'r'},m:'XX.A.|XX.A.|.ECCC|.E...|.DD..',n:5},
+  {t:'order',g:{1:'l',2:'d',3:'r'},m:'DD.CC|E11A.|E33A.|E..2.|...2.',n:5},
+  {t:'exit',g:{X:'u'},m:'DDEE.|AAA..|CCC..|X....|X....',n:5},
+  {t:'rail',r:[3],m:'.AA...|..H...|GEH...|GEHD.C|.F.D.C|.F....',n:6},
+  {t:'exit',g:{X:'u'},m:'.AAA.D|..GG.D|.....D|E.CC.H|EFX..H|EFX...',n:6},
+  {t:'home',p:{B:4,R:4,Y:1},m:'......|.RR..B|CCDA.B|.YDA..|EYDA..|E.....',n:6},
+  {t:'ambulance',g:{X:'d'},m:'.X....|.X....|.AAGE.|...GEF|....EF|CCDD.F',n:6},
+  {t:'exit',g:{X:'r'},m:'..F...|..F.G.|XXA.G.|..AEG.|CHAE..|CHDD..',n:6},
+  {t:'plane',g:{X:'r'},m:'.C..GG|.C....|.C..AE|.DDDAE|XXF..E|XXF...',n:6},
+  {t:'order',g:{1:'r',2:'d'},m:'...11E|...DDE|.2...C|.2G..C|..GA..|FFFA..',n:6},
+  {t:'exit',g:{X:'r'},m:'..FAEE|XXFA..|.D.GGG|.DCC..|......|......',n:6},
+  {t:'rail',r:[4],m:'..EE..|.....A|.....A|GC..DH|GC.FDH|G..FD.',n:6},
+  {t:'exit',g:{X:'u'},m:'GGFF.E|D....E|DAAA.C|D....C|.X....|.X....',n:6},
+  {t:'home',p:{B:1,R:4,Y:4},m:'..BB..|R....A|R.YYDA|EE.CD.|...CD.|...C..',n:6},
+  {t:'ambulance',g:{X:'d'},m:'..XEE.|A.X..F|A.DD.F|..HH.F|.....C|..GGGC',n:6},
+  {t:'exit',g:{X:'u'},m:'C.....|CEEEDD|.AAA..|.G.HHF|.G.X.F|...X.F',n:6},
+  {t:'plane',g:{X:'l'},m:'..FF..|GDH...|GDH...|CEH...|CE.AXX|...AXX',n:6},
+  {t:'order',g:{1:'l',2:'r',3:'r'},m:'11.A..|22CA.E|..C..E|......|....33|..DD..',n:6},
+  {t:'exit',g:{X:'l'},m:'......|.....E|C.FFFE|C.GHXX|AAGH..|DDG...',n:6},
+  {t:'rail',r:[2],m:'HHH...|..CGDA|.FCGDA|.F....|.E....|.E....',n:6},
+  {t:'exit',g:{X:'l'},m:'......|...F..|CC.F.D|.AAA.D|E.G.XX|E.G...',n:6},
+  {t:'home',p:{B:0,R:4,Y:4},m:'GGG.D.|....D.|..B.ER|YYB.ER|..AAA.|FFCC..',n:7},
+  {t:'ambulance',g:{X:'l'},m:'..AAGG|F.D.XX|F.D.H.|CCE.H.|..E...|..II..',n:7},
+  {t:'exit',g:{X:'r'},m:'DD....|.C.AA.|GC....|GCHHHE|G..F.E|XX.F.E',n:7},
+  {t:'plane',g:{X:'d'},m:'XXH...|XXHII.|DD.AA.|.EEEF.|.GG.F.|...CC.',n:7},
+  {t:'order',g:{1:'r',2:'d',3:'d'},m:'AA11..|..FF.2|.....2|..EDDD|3.E...|3.ECCC',n:7},
+  {t:'exit',g:{X:'r'},m:'.CC.II|....GG|..HH.E|AAADDE|XX.F.E|...F..',n:7},
+  {t:'rail',r:[2],m:'...G..|..FGC.|A.FGC.|A.EE..|..HHDD|..II..',n:7},
+  {t:'exit',g:{X:'d'},m:'..XCCC|H.X...|H.GGEE|...AA.|IIIF..|.DDF..',n:7},
+  {t:'home',p:{B:3,R:1,Y:4},m:'RRA...|..AEEE|.DDDYC|..FFYC|...B.C|...B..',n:7},
+  {t:'ambulance',g:{X:'r'},m:'XXEIG.|..EIG.|..F...|..F.D.|.ACCD.|.AHH..',n:7},
+  {t:'exit',g:{X:'r'},m:'XX.FHA|...FHA|...FHE|CDDD.E|C.....|GGII..',n:7},
+  {t:'plane',g:{X:'d'},m:'..ADXX|.CADXX|.C....|.CHHGG|.EEFF.|...II.',n:7},
+  {t:'order',g:{1:'l',2:'r'},m:'....GG|....AA|....C.|22.DCE|...DFE|..11FE',n:7},
+  {t:'exit',g:{X:'u'},m:'ECFFF.|EC.A..|.D.AHH|.D.A..|....X.|..GGX.',n:7},
+  {t:'rail',r:[1],m:'IIG...|DAG..H|DAEE.H|.AFCCJ|..F..J|......',n:7},
+  {t:'exit',g:{X:'l'},m:'......|..AACC|GGDD.E|..H..E|..HFXX|...FII',n:7},
+  {t:'home',p:{B:1,R:3,Y:4},m:'......|Y.RREF|YCC.EF|......|BBDDD.|AAAGG.',n:7},
+  {t:'ambulance',g:{X:'d'},m:'.X....|.X..FF|DD...E|HCCGGE|HAAA.E|......',n:7},
+  {t:'exit',g:{X:'l'},m:'.DDF..|HGEFXX|HGE...|.CE...|.C....|AAII..',n:8},
+  {t:'plane',g:{X:'l'},m:'.F.CXX|AF.CXX|AFDDD.|A...EE|......|GGHH..',n:7},
+  {t:'order',g:{1:'r',2:'d',3:'l'},m:'.....C|.33.2C|...F2C|.EEFAA|.11...|....DD',n:7},
+  {t:'exit',g:{X:'d'},m:'.....X|.C...X|.CIIHH|ECFAAA|E.F.DD|E..GGG',n:8},
+  {t:'rail',r:[2],m:'..A...|IJA...|IJA..C|G....C|GFHH.E|.FDDDE',n:7},
+  {t:'exit',g:{X:'r'},m:'HHH...|.II.F.|EEGGF.|.CAAA.|.C.D..|XX.D..',n:8},
+  {t:'home',p:{B:3,R:1,Y:1},m:'...Y..|.HHYB.|EECCBA|..FFFA|...RRA|..DDGG',n:8},
+  {t:'ambulance',g:{X:'r'},m:'......|..D..G|..D.HG|..FIHA|XXFIEA|.CC.E.',n:8},
+  {t:'exit',g:{X:'r'},m:'.CCDEA|XXFDEA|..FDH.|..GGHI|.....I|......',n:8},
+  {t:'plane',g:{X:'r'},m:'XXGC..|XXGCAH|F..EAH|F.DE..|F.D...|......',n:7},
+  {t:'order',g:{1:'r',2:'r',3:'d'},m:'.3..G.|.311G.|DD....|..EE..|AAFF22|....CC',n:7},
+  {t:'exit',g:{X:'d'},m:'.GGGX.|....X.|F.....|FHD...|EHD.II|EHCCAA',n:8},
+  {t:'rail',r:[2],m:'......|.HCCF.|EHGIFD|EHGI.D|E.GA.D|...A..',n:7},
+  {t:'exit',g:{X:'l'},m:'....GG|EE....|III.A.|DDF.A.|.CFHXX|.CFH..',n:8},
+  {t:'home',p:{B:1,R:0,Y:0},m:'.DDAA.|.R.FF.|.R.B..|G..B..|GC..YY|.CEEHH',n:8},
+  {t:'ambulance',g:{X:'d'},m:'..XJ..|.FXJAA|GF..E.|GHDDEI|.HCCCI|.....I',n:8},
+  {t:'exit',g:{X:'r'},m:'..ICD.|XXICDG|F..CDG|F....J|EEE..J|..AAHH',n:8},
+  {t:'plane',g:{X:'r'},m:'.ACC..|.AHHH.|XX....|XXD..E|..D..E|.FFFGG',n:7},
+  {t:'order',g:{1:'r',2:'r'},m:'..A.11|..AC..|22ACED|..FFED|.H.G..|.H.G..',n:7},
+  {t:'exit',g:{X:'u'},m:'HH..AA|..E.CC|GGEFDK|..EFDK|.X..DJ|.XIIIJ',n:9},
+  {t:'rail',r:[2],m:'......|GGHC..|FAHCDJ|FA.EDJ|I..ED.|I..E..',n:7},
+  {t:'exit',g:{X:'r'},m:'JAC...|JACGGG|XXCE.F|.KKE.F|.HHII.|.DDD..',n:9},
+  {t:'home',p:{B:1,R:1,Y:0},m:'HF.YY.|HF.D..|GG.DB.|E..DB.|EACC.R|.A...R',n:8},
+  {t:'ambulance',g:{X:'u'},m:'I.CCGG|I..AA.|I.DEHH|..DEX.|..D.X.|..FFF.',n:9},
+  {t:'exit',g:{X:'l'},m:'KGH.XX|KGHEEE|KJH..C|DJAL.C|D.ALII|FFFL..',n:9},
+  {t:'plane',g:{X:'r'},m:'...ADD|...A..|.F.AH.|.FG.H.|XXG.CE|XXG.CE',n:7},
+  {t:'order',g:{1:'l',2:'r',3:'l'},m:'EE.AGG|...A.F|33.ADF|....D.|22...C|...11C',n:7},
+  {t:'exit',g:{X:'u'},m:'JLLGGG|J.D.FF|E.D...|E...H.|CCAAHX|IIKKKX',n:9},
+  {t:'rail',r:[3],m:'..AGGE|..AH.E|C..H.F|C..H.F|...DDD|...III',n:7},
+  {t:'exit',g:{X:'d'},m:'..XE..|..XEF.|IAA.F.|I.GGF.|.DDHJ.|CCCHJ.',n:9},
+  {t:'home',p:{B:2,R:2,Y:2},m:'......|D.....|DBBFFC|...EEC|YGAARR|YG....',n:8},
+  {t:'ambulance',g:{X:'r'},m:'XX.FEK|CCCFEK|....AD|I.G.AD|I.G..D|IJJJHH',n:9},
+  {t:'exit',g:{X:'r'},m:'XX.H.D|KKKH.D|FAGCCC|FAG..I|FA...I|.JJEE.',n:9},
+  {t:'plane',g:{X:'r'},m:'XX.E..|XX.EHG|...FHG|.CCFHA|...DDA|......',n:7},
+  {t:'order',g:{1:'d',2:'l',3:'r'},m:'1..33C|1EF..C|.EF22D|....AD|....A.|....A.',n:7},
+  {t:'exit',g:{X:'u'},m:'..HHAA|KKCEEE|IICDLL|...DJJ|.FFF.X|..GG.X',n:10},
+  {t:'rail',r:[1],m:'.FEEEG|CF...G|CDD..H|C.A..H|..A...|..AIII',n:7},
+  {t:'exit',g:{X:'d'},m:'CCIIA.|D...AX|DJJJ.X|EEEF..|...FHH|.KKGGG',n:10},
+  {t:'home',p:{B:4,R:0,Y:1},m:'....YY|R..AHH|R.CA..|FFC.B.|D...B.|D.GGEE',n:8},
+  {t:'ambulance',g:{X:'l'},m:'KIEJXX|KIEJ..|KIE.LH|FAAALH|FGGCCC|DD....',n:10},
+  {t:'exit',g:{X:'d'},m:'IIX...|..X.CJ|....CJ|KDEEHG|KDFFHG|AAA.HG',n:10},
+  {t:'plane',g:{X:'l'},m:'.AAII.|...DD.|CE.HXX|CE.HXX|.GGGFF|......',n:7},
+  {t:'order',g:{1:'l',2:'r'},m:'......|.FF...|..DDCC|22G..A|..G11A|....EE',n:7},
+  {t:'exit',g:{X:'u'},m:'.HHH..|IICCCL|JJJK.L|EEAK.L|XDA.F.|XDGGF.',n:10},
+  {t:'rail',r:[1],m:'AHD.GE|AHD.GE|..D.G.|.....I|.....I|CC.FFF',n:7},
+  {t:'exit',g:{X:'r'},m:'.....J|FFFDCJ|XX.DCJ|HGGGKK|H.IIAA|...EEE',n:10},
+  {t:'home',p:{B:2,R:2,Y:0},m:'EAADD.|ER.F..|ER.F..|H..BBC|H...YC|GGG.YC',n:8},
+  {t:'ambulance',g:{X:'r'},m:'......|.AADD.|XXELH.|IIELHG|JCCCHG|JFFKK.',n:10},
+  {t:'exit',g:{X:'d'},m:'EEXHH.|..XLL.|JIICFF|J..CKK|.GAAAD|.G...D',n:10},
+  {t:'plane',g:{X:'r'},m:'XX...F|XXE.DF|..E.DH|A..G.H|A..GCC|A.....',n:7},
+  {t:'order',g:{1:'d',2:'l',3:'d'},m:'.CDDD3|1CEEE3|1CF.22|..F...|...GAA|...G..',n:7},
+];
+/*LEVELS-END*/
+
+// ───────────────────────── 小工具 ─────────────────────────
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, k) => a + (b - a) * k;
+const smooth = k => k * k * (3 - 2 * k), TAU = Math.PI * 2;
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const shuffle = (a, r) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = r() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pickOne = a => a[Math.random() * a.length | 0];
+
+// 车漆一律压一点灰度；整屏最跳的颜色只有主角的朱红
+const C = { red: '#e0472b', ivory: '#f4ead8', ochre: '#cf9a48', sage: '#93a98c', moss: '#5f7d5d', teal: '#37767f', slate: '#567090', navy: '#2c415e', clay: '#bd6b4c', blush: '#d9a38f', mist: '#a4b9c2', birch: '#dcc7a3', sandy: '#cba974',
+  stone: '#aaa197', steel: '#d2d4d4', chrome: '#e2ddd4', brass: '#cd9d4c', trim: '#35333c', tyre: '#2a2930', glass: '#24323f', leather: '#8d5b3c', wood: '#b88a5a', earth: '#9a6b48', bark: '#76553f', lampOn: '#ffe2a0' };
+const FINISH = { [C.glass]: [.95, 0], [C.chrome]: [.76, .9], [C.steel]: [.68, .85], [C.brass]: [.7, .9], [C.tyre]: [.12, 0], [C.trim]: [.3, 0], [C.leather]: [.25, 0], [C.wood]: [.15, 0], [C.birch]: [.2, 0], [C.bark]: [0, 0], [C.earth]: [0, 0], '#d3a042': [.78, .75] };
+
+// ───────────────────────── 陶泥纹理（很淡的指纹和颗粒，近看才有） ─────────────────────────
+const TN = 512, clayH = new Float32Array(TN * TN);
+(() => {
+  const r = rng(7), H = clayH, at = (x, y) => (y & TN - 1) * TN + (x & TN - 1);
+  const g = new Float32Array(TN * TN); for (let i = 0; i < g.length; i++) g[i] = r();
+  const waves = Array.from({ length: 9 }, () => [Math.round(r() * 8 - 4), Math.round(r() * 8 - 4), r() * TAU, .1 + r() * .12]);
+  for (let y = 0; y < TN; y++) for (let x = 0; x < TN; x++) {
+    let v = (g[at(x, y)] + g[at(x + 1, y)] + g[at(x, y + 1)] + g[at(x + 1, y + 1)] - 2) * .13;
+    for (const [a, b, p, k] of waves) v += Math.sin((a * x + b * y) / TN * TAU + p) * k * .8;
+    H[at(x, y)] = v;
+  }
+  for (let n = 0; n < 9; n++) { // 指纹：绕着偏心点的一圈圈细纹
+    const cx = r() * TN | 0, cy = r() * TN | 0, R = 48 + r() * 46, ang = r() * TAU, ca = Math.cos(ang), sa = Math.sin(ang), per = 9 + r() * 3, bend = .5 + r() * .5, ph = r() * 6;
+    for (let j = -R * 1.35 | 0; j < R * 1.35; j++) for (let i = -R * 1.35 | 0; i < R * 1.35; i++) {
+      const u = i * ca + j * sa, v = -i * sa + j * ca, m = 1 - (u * u + v * v / 1.7) / (R * R);
+      if (m <= 0) continue;
+      const d = Math.hypot(u * 1.1, v * bend + R * .3 * Math.sin(u / R * 1.3)) + 3 * Math.sin(v / 17 + ph), k = Math.min(1, m * 2.2);
+      H[at(cx + i, cy + j)] += k * (Math.sin(d / per * TAU) * .07 - .04);
+    }
+  }
+})();
+function texture(fill, color) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = TN;
+  const g = cv.getContext('2d'), im = g.createImageData(TN, TN), d = im.data;
+  for (let y = 0; y < TN; y++) for (let x = 0; x < TN; x++) { const o = (y * TN + x) * 4; fill(d, o, x, y); d[o + 3] = 255; }
+  g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (color) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const hAt = (x, y) => clayH[(y & TN - 1) * TN + (x & TN - 1)];
+const normalTex = texture((d, o, x, y) => {
+  const nx = (hAt(x - 1, y) - hAt(x + 1, y)) * 1.5, ny = (hAt(x, y + 1) - hAt(x, y - 1)) * 1.5, l = 127 / Math.hypot(nx, ny, 1);
+  d[o] = 128 + nx * l; d[o + 1] = 128 + ny * l; d[o + 2] = 128 + l;
+});
+const colorTex = texture((d, o, x, y) => { d[o] = d[o + 1] = d[o + 2] = clamp(243 + hAt(x, y) * 13, 214, 255); }, true);
+
+// ───────────────────────── 三维积木：圆角块、放样曲面、搓条 ─────────────────────────
+const lump = (x, y, z) => Math.sin(x * 5.1 + z * 2.3 + 1.3) * Math.sin(y * 6.3 + x * 1.7) * .6 + Math.sin(z * 7.7 + y * 3.1 + x * 2.9 + .7) * .5;
+function weld(g) { // 合并重合顶点，算出来的法线才圆润
+  const p = g.attributes.position, ix = g.index ? g.index.array : null, n = ix ? ix.length : p.count, map = new Map(), pos = [], idx = [];
+  for (let i = 0; i < n; i++) {
+    const a = ix ? ix[i] : i, x = p.getX(a), y = p.getY(a), z = p.getZ(a), k = Math.round(x * 5e3) + ',' + Math.round(y * 5e3) + ',' + Math.round(z * 5e3);
+    let j = map.get(k); if (j === undefined) { j = pos.length / 3; map.set(k, j); pos.push(x, y, z); }
+    idx.push(j);
+  }
+  return { pos, idx };
+}
+// 单调三次插值：给几个控制点，得到顺滑又不过冲的侧影线
+function pchip(p, x) {
+  const n = p.length; if (x <= p[0][0]) return p[0][1]; if (x >= p[n - 1][0]) return p[n - 1][1]; let i = 0; while (x > p[i + 1][0]) i++;
+  const sl = k => (p[k + 1][1] - p[k][1]) / (p[k + 1][0] - p[k][0]), tan = k => { if (k <= 0) return sl(0); if (k >= n - 1) return sl(n - 2); const a = sl(k - 1), b = sl(k); return a * b <= 0 ? 0 : 2 * a * b / (a + b); };
+  const h = p[i + 1][0] - p[i][0], t = (x - p[i][0]) / h, a = p[i][1], b = p[i + 1][1], u = t * t, v = u * t; return (2 * v - 3 * u + 1) * a + (v - 2 * u + t) * h * tan(i) + (3 * u - 2 * v) * b + (v - u) * h * tan(i + 1);
+}
+function sideZ(o, x, y) { const t = pchip(o.top, x), b = pchip(o.bot, x), k = clamp((y - (t + b) / 2) / ((t - b) / 2), -.995, .995); return pchip(o.half, x) * (1 - Math.abs(k) ** o.n) ** (1 / o.n) * (1 - o.tum * Math.max(0, k)); }
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _s = new THREE.Vector3();
+class Clay {
+  constructor(lumps = .004, gloss = .1, wave = 1) { this.parts = []; this.wave = wave; this.lumps = lumps; this.gloss = gloss; this.pre = null; }
+  put(geo, color, x, y, z, o = {}) {
+    const { pos, idx } = weld(geo); geo.dispose();
+    _m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(o.rx || 0, o.ry || 0, o.rz || 0)), _s.set(1, 1, 1));
+    if (this.pre) _m.premultiply(this.pre);
+    for (let i = 0; i < pos.length; i += 3) { _v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(_m); pos[i] = _v.x; pos[i + 1] = _v.y; pos[i + 2] = _v.z; }
+    const f = FINISH[color] || [this.gloss, 0]; this.parts.push({ pos, idx, color: new THREE.Color(color), g: o.g ?? f[0], me: o.me ?? f[1] });
+    return this;
+  }
+  // 之后加的零件都放到 (x,y,z)、转 ry、放大 s；fn 里画
+  at(x, y, z, ry, s, fn) {
+    const old = this.pre, m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), new THREE.Vector3(s, s, s));
+    this.pre = old ? old.clone().multiply(m) : m; fn(this); this.pre = old; return this;
+  }
+  box(x, y, z, w, h, d, r, color, o = {}) { // 圆角方块；tx/tz 顶面收窄，sk 顶面前后错开，m 平面上的细分
+    r = Math.min(r, w / 2, h / 2, d / 2) * .999;
+    const k = o.k || (Math.max(w, h, d) < .3 ? 2 : 3), seg = L => 2 * k + (o.m || (L > .8 ? 3 : 1));
+    const nx = seg(w), ny = seg(h), nz = seg(d), g = new THREE.BoxGeometry(1, 1, 1, nx, ny, nz), p = g.attributes.position;
+    const map = (u, n, L) => { const i = Math.round((u + .5) * n), m = n - 2 * k, f = i <= k ? r * (1 - Math.cos(i / k * Math.PI / 2)) : i >= n - k ? L - r * (1 - Math.cos((n - i) / k * Math.PI / 2)) : r + (L - 2 * r) * (i - k) / m; return f - L / 2; };
+    for (let i = 0; i < p.count; i++) {
+      const px = map(p.getX(i), nx, w), py = map(p.getY(i), ny, h), pz = map(p.getZ(i), nz, d);
+      const ix = clamp(px, -w / 2 + r, w / 2 - r), iy = clamp(py, -h / 2 + r, h / 2 - r), iz = clamp(pz, -d / 2 + r, d / 2 - r);
+      _v.set(px - ix, py - iy, pz - iz); const l = _v.length() || 1; _v.multiplyScalar(r / l).add(_v2.set(ix, iy, iz));
+      const t = (_v.y + h / 2) / h; _v.x = _v.x * lerp(1, o.tx || 1, t) + (o.sk || 0) * t; _v.z *= lerp(1, o.tz || 1, t);
+      p.setXYZ(i, _v.x, _v.y, _v.z);
+    }
+    return this.put(g, color, x, y, z, o);
+  }
+  ball(x, y, z, rx, ry, rz, color, o = {}) { const n = o.n || (Math.max(rx, ry, rz) < .1 ? 12 : 22), g = new THREE.SphereGeometry(1, n, n * .7 | 0); g.scale(rx, ry, rz); return this.put(g, color, x, y, z, o); }
+  puck(x, y, z, r, h, color, o = {}) { // 圆角圆饼 / 柱子；ax 朝向，r2 顶部半径
+    const e = Math.min(r * .5, h * .42, o.e || .08), r2 = o.r2 ?? r, a = [new THREE.Vector2(0, -h / 2)];
+    for (let i = 0; i <= 3; i++) a.push(new THREE.Vector2(r - e + e * Math.sin(i / 3 * Math.PI / 2), -h / 2 + e - e * Math.cos(i / 3 * Math.PI / 2)));
+    for (let i = 3; i >= 0; i--) a.push(new THREE.Vector2(Math.max(0, r2 - e) + Math.min(e, r2) * Math.sin(i / 3 * Math.PI / 2), h / 2 - e + e * Math.cos(i / 3 * Math.PI / 2)));
+    a.push(new THREE.Vector2(0, h / 2));
+    const g = new THREE.LatheGeometry(a, o.n || 18); if (o.ax === 'x') g.rotateZ(-Math.PI / 2); if (o.ax === 'z') g.rotateX(Math.PI / 2);
+    return this.put(g, color, x, y, z, o);
+  }
+  roll(pts, r, color, o = {}) { // 搓出来的长条，两头圆
+    const v = pts.map(p => new THREE.Vector3(...p)), cu = new THREE.CatmullRomCurve3(v, !!o.closed, 'catmullrom', o.ten ?? .5);
+    this.put(new THREE.TubeGeometry(cu, o.seg || Math.max(4, pts.length * 4), r, o.n || 8, !!o.closed), color, 0, 0, 0, o); if (r < .012) return this;
+    if (!o.closed) for (const p of [pts[0], pts[pts.length - 1]]) this.ball(...p, r, r, r, color, { n: 8 });
+    return this;
+  }
+  lathe(pts, color, n = 28, o) { return this.put(new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(p => new THREE.Vector2(...p))).getPoints(pts.length * 5).map(p => (p.x = Math.max(0, p.x), p)), n), color, 0, 0, 0, o); }
+  torus(x, y, z, R, r, color, o = {}) { const g = new THREE.TorusGeometry(R, r, 8, 20, o.arc || TAU); return this.put(g, color, x, y, z, o); }
+  loft(o, color) { // 放样曲面：侧影 top/bot、俯视半宽 half、截面圆方程度 n、上收 tum、两头圆角 r。车身都靠它
+    const N = o.s || 26, M = 36, pos = [], idx = [], S = o.z || 0;
+    for (let i = 0; i <= N; i++) {
+      const x = lerp(o.x0, o.x1, (1 - Math.cos(Math.PI * i / N)) / 2), e = d => d < o.r ? Math.sqrt(Math.max(0, 1 - (1 - d / o.r) ** 2)) : 1, sh = (1 - e(x - o.x0) * e(o.x1 - x)) * o.r;
+      const t = pchip(o.top, x), b = pchip(o.bot, x), cut = Math.min(sh * .7, (t - b) * .46), hh = (t - b) / 2 - cut, m = (t + b) / 2, w = Math.max(.002, pchip(o.half, x) - Math.min(sh, pchip(o.half, x) * .9));
+      for (let j = 0; j < M; j++) { const a = j / M * TAU, c = Math.cos(a), s = Math.sin(a), y = Math.sign(s) * Math.abs(s) ** (2 / o.n), z = Math.sign(c) * Math.abs(c) ** (2 / o.n); pos.push(x, m + hh * y, S + w * z * (1 - o.tum * Math.max(0, y))); }
+    }
+    for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const a = i * M + j, b = i * M + (j + 1) % M; idx.push(a, a + M, b, b, a + M, b + M); }
+    for (const [i, f] of [[0, 1], [N, 0]]) { const c = pos.length / 3; let y = 0; for (let j = 0; j < M; j++) y += pos[(i * M + j) * 3 + 1] / M; pos.push(pos[i * M * 3], y, S); for (let j = 0; j < M; j++) { const a = i * M + j, b = i * M + (j + 1) % M; f ? idx.push(c, a, b) : idx.push(c, b, a); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return this.put(g, color, 0, 0, 0, o);
+  }
+  // 合成一个几何体：加手捏的凹凸、贴图坐标、底部压暗、每个零件自己的光泽和金属度
+  build(uv = .62, ao = .3) {
+    let n = 0; for (const p of this.parts) n += p.idx.length;
+    const P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2), K = new Float32Array(n * 3), F = new Float32Array(n * 2); let o = 0;
+    this.parts.forEach((part, pi) => {
+      const { pos, idx, color, g: gl, me } = part, nor = new Float32Array(pos.length), L = gl > .9 ? 0 : this.lumps, W = this.wave, off = pi * .37;
+      for (let i = 0; i < pos.length; i += 3) { const x = pos[i] * W, y = pos[i + 1] * W, z = pos[i + 2] * W; pos[i] += lump(y + off, z, x) * L; pos[i + 1] += lump(z, x + off, y) * L * .8; pos[i + 2] += lump(x, y, z + off) * L; }
+      for (let i = 0; i < idx.length; i += 3) {
+        const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+        const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+        const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+        for (const q of [a, b, c]) { nor[q] += x; nor[q + 1] += y; nor[q + 2] += z; }
+      }
+      for (let i = 0; i < idx.length; i += 3) {
+        const q = [idx[i] * 3, idx[i + 1] * 3, idx[i + 2] * 3]; let ax = 0, ay = 0, az = 0;
+        for (const a of q) { const l = Math.hypot(nor[a], nor[a + 1], nor[a + 2]) || 1; ax += Math.abs(nor[a] / l); ay += Math.abs(nor[a + 1] / l); az += Math.abs(nor[a + 2] / l); }
+        for (const a of q) {
+          const l = Math.hypot(nor[a], nor[a + 1], nor[a + 2]) || 1, x = pos[a], y = pos[a + 1], z = pos[a + 2];
+          P[o * 3] = x; P[o * 3 + 1] = y; P[o * 3 + 2] = z; N[o * 3] = nor[a] / l; N[o * 3 + 1] = nor[a + 1] / l; N[o * 3 + 2] = nor[a + 2] / l;
+          if (ay >= ax && ay >= az) { U[o * 2] = x * uv + off; U[o * 2 + 1] = -z * uv + off * 1.7; } else if (ax > az) { U[o * 2] = z * uv + off; U[o * 2 + 1] = y * uv + off * 1.7; } else { U[o * 2] = x * uv + off; U[o * 2 + 1] = y * uv + off * 1.7; }
+          const s = (1 - ao * clamp(1 - y / .3, 0, 1)) * (1 + .035 * lump(x * .7, y * .7, z * .7));
+          K[o * 3] = color.r * s; K[o * 3 + 1] = color.g * s; K[o * 3 + 2] = color.b * s; F[o * 2] = gl; F[o * 2 + 1] = me; o++;
+        }
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('color', new THREE.BufferAttribute(K, 3)); g.setAttribute('aMat', new THREE.BufferAttribute(F, 2));
+    g.computeBoundingSphere(); this.parts = [];
+    return g;
+  }
+}
+
+// ───────────────────────── 车辆造型（车头朝 +x，2 格长约 1.8，3 格约 2.8） ─────────────────────────
+const two = f => { f(1); f(-1); };
+// 车侧细节：沿着车身曲面走的细线（门缝、腰线、镀铬条）
+const along = (b, o, y, x0, x1, r, c, lift = .001) => two(s => { const p = []; for (let i = 0; i <= 8; i++) { const x = lerp(x0, x1, i / 8), yy = typeof y === 'function' ? y(x) : y; p.push([x, yy, s * (sideZ(o, x, yy) + lift)]); } b.roll(p, r, c, { n: 5, seg: 16 }); });
+const seam = (b, o, x, y0, y1, dx = 0) => two(s => b.roll([0, .5, 1].map(k => [x + dx * k, lerp(y0, y1, k), s * (sideZ(o, x + dx * k, lerp(y0, y1, k)) + .001)]), .0045, C.trim, { n: 4, seg: 6 }));
+const arches = (b, ws, z) => { for (const [x, , r] of ws) two(s => b.puck(x, r + .012, (z - .012) * s, r + .036, .05, C.trim, { ax: 'z', n: 24, e: .012 })); };
+// 玻璃座舱 + 车顶 + 细窗柱
+function house(b, o, c, roof) {
+  const g = { r: .05, n: 5, tum: .16, bot: [[o.x0, o.base - .06], [o.x1, o.base - .06]], ...o }; b.loft(g, C.glass);
+  const [r0, r1] = o.roofX, top = x => pchip(o.top, x), h = x => pchip(o.half, x) * (1 - g.tum) + .02;
+  b.loft({ x0: r0, x1: r1, top: [0, .33, .66, 1].map(k => [lerp(r0, r1, k), top(lerp(r0, r1, k)) + .022]), bot: [0, .5, 1].map(k => [lerp(r0, r1, k), top(lerp(r0, r1, k)) - .04]), half: [0, .5, 1].map(k => [lerp(r0, r1, k), h(lerp(r0, r1, k))]), n: 3.4, r: .035, tum: .1 }, roof || c);
+  for (const [a, d, w = .015] of o.pillars) two(s => b.roll([0, .5, 1].map(k => { const x = lerp(a, d, k), y = lerp(o.base - .01, top(d) - .02, k); return [x, y, s * (sideZ(g, x, Math.min(y, top(x) - .012)) + .002)]; }), w, c, { n: 5, seg: 6 }));
+}
+const lampAt = (b, x, y, z, r) => two(s => b.puck(x - .012, y, z * s, r + .012, .05, C.chrome, { ax: 'x', n: 16, e: .012 }));
+const tail = (b, x, y, z, w = .16) => two(s => b.box(x, y, z * s, .03, .055, w, .014, '#b3271c', { g: .6 }));
+// 小汽车总成：车身曲面、座舱、灯组、保险杠、后视镜、门缝
+function auto(b, c, o) {
+  const L = o.L || 1.8, e = L / 2, B = { x0: -e, x1: e, n: 4.4, tum: .1, r: .11, bot: [[-e, .17], [-.62, .115], [.62, .115], [e, .17]], half: [[-e, .35], [-.5, .388], [.4, .388], [e, .345]], ...o.body };
+  b.loft(B, c); b.box(0, .13, 0, L * .62, .05, .74, .02, C.trim); two(s => b.box((e - .035) * s, .175, 0, .075, .07, .58, .028, C.trim));
+  arches(b, o.wheels, .386);
+  if (o.cab) { house(b, o.cab, c, o.roof); two(s => { const x = o.cab.x1 - .1, z = pchip(o.cab.half, x) + .075; b.box(x, o.cab.base + .045, z * s, .055, .05, .075, .02, c); }); }
+  const by = x => pchip(B.top, x); if (o.belt !== 0) along(b, B, x => by(x) - .052, -e + .16, e - .2, .007, o.belt || C.chrome);
+  for (const x of o.doors || []) { seam(b, B, x, .17, by(x) - .06); } if (o.doors) two(s => { const x = o.doors[0] + .09, y = by(x) - .1; b.box(x, y, s * (sideZ(B, x, y) + .006), .085, .016, .016, .007, C.chrome); });
+  const f = o.face || {}, ly = f.y || by(e - .06) - .085, lz = f.z || .245, lr = f.r || .052; lampAt(b, e - .015, ly, lz, lr); tail(b, -e + .004, f.ty || by(-e + .05) - .085, .23, f.tw || .13);
+  if (f.grille !== 0) { b.box(e - .004, ly, 0, .02, .07, .26, .009, C.trim); for (const y of [-.018, .018]) b.box(e + .005, ly + y, 0, .012, .008, .25, .004, C.chrome); }
+  b.box(-e + .002, .235, 0, .014, .055, .17, .005, C.ivory); b.box(e + .002, .2, 0, .014, .045, .15, .005, C.ivory);
+  // 引擎盖和尾箱的接缝
+  const hx = o.hood; if (hx) b.roll([-.24, -.12, 0, .12, .24].map(z => [hx - Math.abs(z) * .1, by(hx) + .001 - z * z * .06, z]), .0045, C.trim, { n: 4 });
+  return { lamps: [e + .012, ly, lz, lr], wheels: o.wheels, top: o.top || .64 };
+}
+const W2 = [[.55, .33, .168], [-.55, .33, .168]];
+const SEDAN = { wheels: W2, doors: [-.13, .3], hood: .5, body: { top: [[-.9, .36], [-.78, .415], [-.3, .43], [.3, .425], [.62, .395], [.9, .325]] },
+  cab: { x0: -.72, x1: .44, base: .43, top: [[-.72, .43], [-.46, .575], [-.12, .615], [.1, .595], [.44, .42]], half: [[-.72, .33], [0, .35], [.44, .33]], roofX: [-.5, .12], pillars: [[.4, .1], [-.13, -.15], [-.66, -.47, .024]] } };
+const HATCH = { L: 1.68, wheels: [[.53, .33, .175], [-.53, .33, .175]], doors: [-.22, .26], hood: .47, top: .7, face: { r: .066, z: .235, y: .335 }, body: { top: [[-.84, .4], [-.7, .45], [0, .455], [.42, .44], [.7, .42], [.84, .36]], half: [[-.84, .355], [-.4, .39], [.4, .39], [.84, .35]], r: .14 },
+  cab: { x0: -.8, x1: .4, base: .455, top: [[-.8, .46], [-.66, .64], [-.2, .685], [.12, .66], [.4, .45]], half: [[-.8, .325], [0, .352], [.4, .335]], roofX: [-.7, .15], pillars: [[.36, .13], [-.22, -.23], [-.74, -.66, .026]] } };
+const paintDefault = { ambulance: '#efe9dd' };
+
+function cabover(b, c, o = {}) { // 平头卡车驾驶室：下身、玻璃、车顶、格栅
+  const x0 = .56, x1 = 1.4, B = { x0, x1, top: [[x0, .5], [1.2, .5], [x1, .47]], bot: [[x0, .16], [x1, .17]], half: [[x0, .385], [x1, .37]], n: 5, r: .07, tum: .03 }; b.loft(B, c);
+  house(b, { x0: x0 + .01, x1: x1 - .015, base: .5, top: [[x0, .84], [1.1, .86], [1.24, .83], [x1, .5]], half: [[x0, .37], [x1, .355]], tum: .08, roofX: [x0, 1.25], pillars: [[1.35, 1.23, .02], [.6, .6, .05], [.92, .92, .014]] }, c, o.roof);
+  b.box(1.405, .345, 0, .025, .13, .36, .01, C.trim); for (let i = 0; i < 3; i++) b.box(1.418, .305 + i * .04, 0, .012, .01, .34, .005, C.chrome); b.box(1.4, .165, 0, .1, .11, .74, .03, C.trim); lampAt(b, 1.4, .33, .285, .05);
+  seam(b, B, .72, .2, .46); two(s => { b.box(1.3, .68, .43 * s, .035, .15, .055, .015, C.trim); b.box(.82, .4, .39 * s, .08, .016, .016, .007, C.chrome); b.puck(.42, .27, .27 * s, .085, .24, C.chrome, { ax: 'x', n: 14, e: .03 }); });
+  b.box(-.42, .25, 0, 1.9, .1, .36, .03, C.trim); b.box(-1.38, .22, 0, .05, .1, .7, .02, C.trim); tail(b, -1.405, .24, .27, .12); two(s => { for (const x of [-.98, -.6]) b.box(x, .385, .3 * s, .34, .025, .2, .012, C.trim); });
+}
+const WT = [[1.0, .33, .175], [-.6, .33, .175], [-.98, .33, .175]], cabLamps = [1.427, .33, .285, .05];
+const roofBar = (b, x, y, l, r) => { b.box(x, y, 0, .11, .03, .5, .012, C.trim); b.box(x, y + .035, .125, .1, .06, .22, .025, l, { g: .85 }); b.box(x, y + .035, -.125, .1, .06, .22, .025, r, { g: .85 }); };
+const cross = (b, x, y, z, s, c, o) => { b.box(x, y, z, s, .014, s * .32, .006, c, o); b.box(x, y, z, s * .32, .014, s, .006, c, o); };
+
+const MODELS = {
+  // 主角：朱红小掀背，奶白车顶，两道细白条。全场只有它是朱红
+  hero: { horn: [523, 659], make(b, c = C.red) { const s = auto(b, c, { ...HATCH, roof: C.ivory }); two(q => b.roll([.47, .58, .7, .8].map(x => [x, pchip(HATCH.body.top, x) + .002 - (x > .75 ? .012 : 0), .1 * q]), .012, C.ivory, { n: 5 })); return s; } },
+  plain: { horn: [466, 587], make(b, c) { return auto(b, c, HATCH); } },
+  sedan: { horn: [440, 554], make(b, c, d) { return auto(b, c, { ...SEDAN, roof: d }); } },
+  beetle: { horn: [587, 740], make(b, c) { // 圆弧背小车
+    const wheels = [[.54, .345, .175], [-.54, .345, .175]], s = auto(b, c, { L: 1.72, wheels, belt: C.chrome, doors: [-.16, .24], top: .72, face: { r: .06, z: .265, y: .33, grille: 0, tw: .07 }, body: { top: [[-.86, .27], [-.72, .42], [-.4, .47], [.2, .455], [.55, .43], [.78, .35], [.86, .27]], half: [[-.86, .28], [-.4, .35], [.4, .35], [.86, .27]], n: 3, r: .16 },
+      cab: { x0: -.78, x1: .34, base: .46, top: [[-.78, .4], [-.56, .575], [-.2, .69], [.02, .685], [.2, .6], [.34, .45]], half: [[-.78, .28], [-.1, .325], [.34, .31]], roofX: [-.7, .08], pillars: [[.31, .1], [-.16, -.17], [-.62, -.5, .06]] } });
+    two(q => { for (const x of [.54, -.54]) b.loft({ x0: x - .28, x1: x + .28, top: [[x - .28, .16], [x - .14, .35], [x, .4], [x + .14, .35], [x + .28, .16]], bot: [[x - .28, .1], [x, .34], [x + .28, .1]], half: [[x - .28, .06], [x, .085], [x + .28, .06]], n: 2.4, r: .03, tum: 0, z: .315 * q, s: 14 }, c); }); two(q => b.roll([[.86 * q, .2, -.27], [.9 * q, .195, 0], [.86 * q, .2, .27]], .02, C.chrome)); return s; } },
+  taxi: { horn: [494, 494], make(b) { const s = auto(b, C.ochre, { ...SEDAN, belt: C.trim }); b.box(-.18, .665, 0, .1, .075, .28, .025, C.ivory, { g: .5 }); two(q => { for (let i = 0; i < 9; i++) b.box(-.42 + i * .1, .31 + (i % 2 ? .014 : -.014), .392 * q, .05, .026, .008, .003, C.trim); }); return s; } },
+  police: { horn: [660, 880], siren: 1, make(b) { const s = auto(b, C.navy, { ...SEDAN, roof: C.ivory }); two(q => b.box(.09, .285, .388 * q, .42, .19, .012, .005, C.ivory)); roofBar(b, -.16, .645, C.red, '#4a86b8'); return s; } },
+  jeep: { horn: [370, 466], make(b, c) { // 方正越野车，备胎、行李架
+    const wheels = [[.54, .345, .2], [-.52, .345, .2]], s = auto(b, c, { L: 1.72, wheels, top: .86, belt: C.trim, doors: [-.06, .34], hood: .42, face: { r: .055, z: .24, y: .4 }, body: { top: [[-.86, .52], [.36, .52], [.44, .5], [.86, .48]], bot: [[-.86, .2], [.86, .2]], half: [[-.86, .365], [.86, .36]], n: 7, r: .05, tum: .02 },
+      cab: { x0: -.85, x1: .42, base: .52, top: [[-.85, .78], [.28, .78], [.42, .52]], half: [[-.85, .355], [.42, .35]], tum: .06, roofX: [-.86, .32], pillars: [[.39, .29, .02], [-.06, -.06, .02], [-.48, -.48, .02], [-.82, -.82, .035]] }, roof: C.ivory });
+    b.puck(-.9, .5, 0, .17, .09, C.tyre, { ax: 'x', n: 24 }); b.puck(-.945, .5, 0, .09, .02, C.chrome, { ax: 'x' }); two(q => b.box(-.3, .845, .25 * q, .84, .018, .018, .008, C.trim)); for (let i = 0; i < 5; i++) b.box(-.66 + i * .18, .845, 0, .018, .018, .5, .008, C.trim); b.box(-.42, .885, .04, .3, .085, .34, .025, C.leather); return s; } },
+  cabrio: { horn: [622, 784], make(b, c) { // 敞篷跑车
+    const o = { L: 1.8, wheels: W2, doors: [-.26, .2], hood: .5, top: .56, body: { top: [[-.9, .35], [-.74, .41], [-.3, .42], [.3, .415], [.64, .38], [.9, .29]] } }, s = auto(b, c, o);
+    b.loft({ x0: -.5, x1: .26, top: [[-.5, .432], [.26, .427]], bot: [[-.5, .35], [.26, .35]], half: [[-.5, .27], [.26, .28]], n: 4, r: .06, tum: 0 }, C.trim); for (const z of [.13, -.13]) { b.box(-.18, .42, z, .22, .06, .19, .025, C.leather); b.box(-.31, .5, z, .07, .2, .19, .03, C.leather, { rz: .2 }); } b.box(-.6, .44, 0, .2, .05, .52, .022, C.leather); b.torus(.06, .5, .13, .058, .009, C.trim, { ry: Math.PI / 2, rz: 0 });
+    b.box(.28, .505, 0, .014, .18, .56, .006, C.glass, { rz: .5 }); b.roll([[.32, .425, -.29], [.235, .585, -.265], [.235, .585, .265], [.32, .425, .29]], .01, C.chrome, { ten: .05, seg: 24, n: 6 }); return s; } },
+  camper: { horn: [494, 622], make(b, c = C.sage) { // 双色老面包车
+    const wheels = [[.52, .34, .165], [-.54, .34, .165]], B = { x0: -.88, x1: .88, top: [[-.88, .46], [.88, .44]], bot: [[-.88, .15], [.88, .15]], half: [[-.88, .355], [0, .38], [.88, .335]], n: 5, r: .12, tum: .02 }; b.loft(B, c);
+    house(b, { x0: -.87, x1: .86, base: .46, top: [[-.87, .79], [.5, .8], [.7, .77], [.86, .5]], half: [[-.87, .35], [0, .372], [.86, .32]], tum: .1, roofX: [-.87, .74], pillars: [[.82, .71, .02], [.38, .38, .02], [.02, .02, .02], [-.36, -.36, .02], [-.78, -.78, .05]] }, C.ivory, C.ivory);
+    along(b, B, .455, -.8, .78, .014, C.ivory); arches(b, wheels, .37); two(q => { b.roll([[.87 * q, .2, -.28], [.905 * q, .2, 0], [.87 * q, .2, .28]], .022, C.chrome); b.roll([[.72, .45, .3 * q], [.86, .36, .16 * q], [.885, .25, 0]], .014, C.ivory); }); lampAt(b, .845, .345, .24, .06); tail(b, -.88, .36, .27, .06); seam(b, B, .4, .18, .42); seam(b, B, -.34, .18, .42); b.puck(.885, .37, 0, .05, .02, C.chrome, { ax: 'x' }); two(q => b.box(-.2, .84, .24 * q, .9, .016, .016, .007, C.chrome)); return { lamps: [.872, .345, .24, .06], wheels, top: .82 }; } },
+  pickup: { horn: [392, 494], make(b, c) {
+    const s = auto(b, c, { L: 1.8, wheels: [[.56, .335, .18], [-.55, .335, .18]], doors: [-.12, .28], hood: .46, top: .72, body: { top: [[-.9, .43], [.34, .43], [.62, .42], [.9, .36]], n: 5.5, r: .08 }, cab: { x0: -.24, x1: .43, base: .43, top: [[-.24, .62], [-.1, .665], [.12, .65], [.43, .43]], half: [[-.24, .335], [.43, .33]], roofX: [-.24, .15], pillars: [[.39, .13, .018], [-.17, -.17, .04]] } });
+    b.box(-.57, .43, 0, .58, .03, .6, .01, C.trim); two(q => b.box(-.57, .465, .33 * q, .62, .07, .05, .018, c)); b.box(-.87, .465, 0, .045, .07, .68, .018, c); for (const [x, z, h] of [[-.42, -.14, .17], [-.42, .15, .12], [-.7, .02, .15]]) { b.box(x, .44 + h / 2, z, .23, h, .25, .015, C.wood); for (const k of [-.3, .3]) b.box(x, .44 + h * (.5 + k), z, .236, .02, .256, .004, C.leather); } for (const [x, z] of [[-.46, -.18], [-.37, -.12], [-.44, -.08], [-.38, -.2]]) b.ball(x, .63, z, .045, .045, .045, C.ochre, { n: 10 }); return s; } },
+  racer: { horn: [330, 660], make(b, c) { // 五十年代雪茄形赛车
+    const B = { x0: -.86, x1: .9, top: [[-.86, .3], [-.5, .44], [-.1, .45], [.4, .4], [.9, .29]], bot: [[-.86, .22], [0, .12], [.9, .19]], half: [[-.86, .06], [-.4, .2], [.1, .215], [.6, .18], [.9, .1]], n: 2.6, r: .08, tum: 0 }; b.loft(B, c); b.loft({ x0: -.36, x1: .02, top: [[-.36, .462], [.02, .452]], bot: [[-.36, .38], [.02, .38]], half: [[-.36, .12], [.02, .14]], n: 2.4, r: .06, tum: 0 }, C.trim); b.box(-.26, .475, 0, .09, .14, .2, .035, C.leather, { rz: .2 }); b.torus(-.02, .49, 0, .06, .01, C.trim, { ry: Math.PI / 2 }); b.box(.05, .5, 0, .012, .1, .24, .005, C.glass, { rz: .5 });
+    two(s => { b.roll([[.3, .3, .19 * s], [-.2, .25, .235 * s], [-.75, .25, .215 * s]], .024, C.chrome); for (const x of [.56, -.52]) for (const o of [-.08, .06]) b.roll([[x + o, .25, .15 * s], [x, .2, .33 * s]], .014, C.chrome, { n: 5 }); }); b.puck(.9, .245, 0, .068, .02, C.trim, { ax: 'x' }); b.puck(.38, .405, 0, .1, .014, C.ivory, { rz: -.1 });
+    return { lamps: null, wheels: [[.56, .36, .195], [-.52, .36, .21]], top: .56 }; } },
+  ambulance: { horn: [880, 660], siren: 1, make(b) {
+    const c = '#f1ece1', wheels = [[.56, .34, .175], [-.55, .34, .175]], B = { x0: -.9, x1: .9, top: [[-.9, .84], [.24, .84], [.3, .8], [.36, .5], [.62, .47], [.9, .38]], bot: [[-.9, .15], [.9, .16]], half: [[-.9, .375], [.3, .385], [.9, .35]], n: 6, r: .07, tum: .03 }; b.loft({ ...B, s: 40 }, c);
+    house(b, { x0: .1, x1: .62, base: .5, top: [[.1, .74], [.32, .74], [.62, .47]], half: [[.1, .372], [.62, .345]], tum: .08, roofX: [.1, .36], pillars: [[.57, .35, .02]] }, c, c);
+    two(s => { b.box(-.1, .4, .383 * s, 1.35, .085, .012, .004, C.red); cross(b, -.42, .635, .388 * s, .2, C.red, { rx: Math.PI / 2 }); b.box(-.05, .64, .383 * s, .26, .17, .012, .005, C.glass); }); cross(b, -.4, .848, 0, .34, C.red); arches(b, wheels, .38); roofBar(b, .16, .86, C.red, '#4a86b8'); b.box(.9, .3, 0, .02, .07, .28, .009, C.trim); two(s => b.box(.875 * s, .175, 0, .08, .08, .66, .028, C.trim)); lampAt(b, .885, .315, .25, .05); tail(b, -.9, .4, .31, .06); two(s => b.box(-.905, .6, .13 * s, .012, .24, .2, .005, C.glass));
+    return { lamps: [.912, .315, .25, .05], wheels, top: .9 }; } },
+  bus: { len: 3, horn: [294, 370], make(b, c, d) {
+    const wheels = [[.92, .34, .19], [-.84, .34, .19]], B = { x0: -1.4, x1: 1.4, top: [[-1.4, .5], [1.4, .49]], bot: [[-1.4, .14], [1.4, .14]], half: [[-1.4, .38], [1.4, .375]], n: 6, r: .09, tum: .01 }; b.loft(B, c);
+    house(b, { x0: -1.39, x1: 1.385, base: .5, top: [[-1.39, .85], [1.2, .85], [1.34, .8], [1.385, .55]], half: [[-1.39, .372], [1.385, .365]], tum: .05, roofX: [-1.4, 1.35], pillars: [[1.35, 1.32, .02], [.86, .86, .014], [.42, .42, .014], [-.02, -.02, .014], [-.46, -.46, .014], [-.9, -.9, .014], [-1.33, -1.33, .05]] }, c, d || C.ivory);
+    along(b, B, .33, -1.3, 1.3, .013, d || C.ivory); arches(b, wheels, .376); two(s => { b.box(1.385 * s, .17, 0, .08, .09, .7, .03, C.trim); b.box(1.33, .7, .43 * s, .035, .13, .05, .015, C.trim); }); b.box(1.36, .845, 0, .04, .07, .4, .015, C.trim); lampAt(b, 1.395, .32, .27, .05); tail(b, -1.4, .32, .28, .08); for (const x of [-.8, .1]) b.box(x, .885, 0, .4, .045, .42, .02, C.stone); seam(b, B, .7, .17, .47);
+    return { lamps: [1.422, .32, .27, .05], wheels, top: .9 }; } },
+  dump: { len: 3, horn: [220, 277], make(b, c) {
+    cabover(b, c); b.box(-.45, .36, 0, 1.76, .06, .72, .02, C.trim); two(s => { b.box(-.45, .57, .365 * s, 1.8, .38, .05, .018, c, { rx: .09 * s }); for (const x of [-1.2, -.7, -.2, .3]) b.box(x, .57, .4 * s, .05, .36, .035, .012, c, { rx: .09 * s }); }); b.box(-1.36, .57, 0, .05, .38, .74, .018, c, { rz: .1 }); b.box(.44, .62, 0, .05, .48, .76, .018, c); b.box(.55, .87, 0, .26, .04, .72, .015, c);
+    b.loft({ x0: -1.32, x1: .4, top: [[-1.32, .62], [-.9, .75], [-.45, .83], [0, .76], [.4, .64]], bot: [[-1.32, .45], [.4, .45]], half: [[-1.32, .33], [.4, .33]], n: 2.4, r: .05, tum: 0 }, C.earth); for (const [x, y, z, r] of [[-.6, .8, .1, .06], [-.25, .8, -.08, .05], [-.9, .73, -.1, .05], [-.05, .74, .12, .045]]) b.ball(x, y, z, r, r * .8, r, C.stone, { n: 8 }); return { lamps: cabLamps, wheels: WT, top: .88 }; } },
+  fire: { len: 3, red: 1, siren: 1, horn: [587, 440], make(b) {
+    const c = '#a5503d'; cabover(b, c, { roof: C.ivory }); b.box(-.45, .55, 0, 1.86, .5, .76, .05, c); b.box(-.45, .34, 0, 1.86, .05, .775, .015, C.chrome); two(s => { for (let i = 0; i < 3; i++) { b.box(-1.08 + i * .5, .57, .382 * s, .44, .34, .014, .006, C.stone); for (let k = 0; k < 4; k++) b.box(-1.08 + i * .5, .46 + k * .072, .39 * s, .42, .008, .01, .003, C.trim); } }); b.box(-.5, .81, 0, 1.6, .03, .5, .012, C.trim);
+    two(s => b.box(-.45, .87, .13 * s, 1.75, .035, .03, .012, C.chrome)); for (let i = 0; i < 9; i++) b.puck(-1.24 + i * .2, .87, 0, .011, .26, C.chrome, { ax: 'z', n: 6, e: .004 }); b.puck(-1.25, .84, 0, .1, .06, C.trim); roofBar(b, 1.05, .885, C.red, '#4a86b8'); return { lamps: cabLamps, wheels: WT, top: .92 }; } },
+  milk: { len: 3, horn: [233, 294], make(b, c) { // 抛光罐车
+    cabover(b, c); b.loft({ x0: -1.36, x1: .46, top: [[-1.36, .84], [.46, .84]], bot: [[-1.36, .32], [.46, .32]], half: [[-1.36, .345], [.46, .345]], n: 2.3, r: .13, tum: 0 }, C.steel); for (const x of [-1.0, -.45, .1]) b.loft({ x0: x - .02, x1: x + .02, top: [[x - .02, .85], [x + .02, .85]], bot: [[x - .02, .31], [x + .02, .31]], half: [[x - .02, .355], [x + .02, .355]], n: 2.3, r: .006, tum: 0, s: 5 }, c); b.box(-.45, .865, 0, 1.3, .015, .16, .006, C.trim); b.puck(-.45, .885, 0, .09, .05, C.steel); two(s => b.roll([[-1.1, .9, .09 * s], [.2, .9, .09 * s]], .008, C.chrome)); return { lamps: cabLamps, wheels: WT, top: .9 }; } },
+  parcel: { len: 3, horn: [262, 330], make(b, c, d = C.ivory) {
+    cabover(b, c); b.box(-.45, .67, 0, 1.86, .66, .79, .035, d); two(s => { b.box(-.45, .345, .385 * s, 1.86, .03, .03, .01, C.trim); b.box(-.45, .62, .396 * s, 1.86, .1, .008, .003, c); }); for (const x of [-1.37, .47]) b.box(x, .67, 0, .025, .67, .8, .01, C.chrome); b.box(-.45, 1.0, 0, 1.6, .012, .5, .005, C.stone); b.box(-1.385, .67, 0, .01, .56, .012, .004, C.trim); return { lamps: cabLamps, wheels: WT, top: 1.02 }; } },
+  logs: { len: 3, horn: [208, 262], make(b, c) {
+    cabover(b, c); b.box(-.45, .34, 0, 1.84, .05, .7, .015, C.trim); for (const x of [-1.2, -.45, .3]) two(s => b.box(x, .56, .36 * s, .045, .42, .03, .01, C.chrome));
+    for (const [y, z, r] of [[.47, -.215, .108], [.47, .005, .11], [.47, .22, .106], [.655, -.11, .11], [.655, .11, .108], [.83, 0, .108]]) { const o = z * .35; b.puck(-.45 + o, y, z, r, 1.7, C.bark, { ax: 'x', n: 14, e: .012 }); two(s => { b.puck(-.45 + o + .852 * s, y, z, r * .84, .014, C.birch, { ax: 'x', n: 14, e: .003 }); b.puck(-.45 + o + .86 * s, y, z, r * .35, .012, C.wood, { ax: 'x', n: 10, e: .003 }); }); } return { lamps: cabLamps, wheels: WT, top: .94 }; } },
+  mixer: { len: 3, horn: [247, 311], make(b, c, d = C.ivory) {
+    cabover(b, c); b.loft({ x0: -1.22, x1: .42, top: [[-1.22, .86], [-.8, 1.0], [-.35, 1.0], [.1, .88], [.42, .72]], bot: [[-1.22, .56], [-.8, .4], [-.35, .34], [.1, .38], [.42, .46]], half: [[-1.22, .15], [-.8, .29], [-.35, .35], [.1, .28], [.42, .14]], n: 2, r: .03, tum: 0, s: 26 }, d);
+    for (const [x, ry, rz, t, bo] of [[-.95, .245, 0, .955, .46], [-.6, .325, 0, 1.007, .365], [-.2, .335, 0, .975, .35], [.12, .27, 0, .872, .385]]) b.loft({ x0: x - .03, x1: x + .03, top: [[x - .03, t + .012], [x + .03, t + .012]], bot: [[x - .03, bo - .012], [x + .03, bo - .012]], half: [[x - .03, ry + .012], [x + .03, ry + .012]], n: 2, r: .01, tum: 0, s: 5 }, c); b.box(-1.28, .5, 0, .06, .3, .24, .02, C.trim, { rz: .3 }); b.box(-.9, .42, 0, .12, .3, .5, .03, C.trim); b.box(.4, .46, 0, .1, .3, .4, .03, C.trim); return { lamps: cabLamps, wheels: WT, top: 1.04 }; } },
+  plane: { wide: 2, horn: [698, 880], make(b, c = C.red) { // 上单翼小飞机，占 2x2
+    const F = { x0: -.92, x1: .84, top: [[-.92, .56], [-.5, .6], [.1, .72], [.4, .62], [.84, .5]], bot: [[-.92, .48], [-.3, .3], [.3, .24], [.84, .3]], half: [[-.92, .035], [-.4, .14], [.1, .2], [.5, .185], [.84, .13]], n: 2.8, r: .05, tum: 0 }; b.loft(F, C.ivory);
+    b.loft({ x0: -.26, x1: .4, top: [[-.26, .66], [.06, .735], [.2, .72], [.4, .6]], bot: [[-.26, .55], [.4, .55]], half: [[-.26, .15], [.1, .198], [.4, .175]], n: 3, r: .04, tum: .1 }, C.glass); along(b, F, x => lerp(.53, .46, (x + .92) / 1.76), -.86, .74, .016, c, 0); b.loft({ x0: .56, x1: .86, top: [[.56, .585], [.86, .5]], bot: [[.56, .25], [.86, .3]], half: [[.56, .19], [.86, .135]], n: 2.8, r: .05, tum: 0 }, c);
+    two(s => { b.at(.12, .745, .46 * s, 0, 1, () => b.box(0, 0, 0, .42, .05, .94, .022, C.ivory, { m: 3 })); b.box(.12, .748, .8 * s, .425, .054, .2, .024, c); b.box(-.085, .75, .46 * s, .008, .056, .84, .003, C.trim); b.roll([[.14, .73, .55 * s], [.16, .34, .19 * s]], .014, C.chrome); b.box(-.8, .56, .19 * s, .22, .03, .32, .013, c); b.roll([[.22, .28, .1 * s], [.24, .13, .27 * s]], .018, C.chrome); }); b.box(-.83, .72, 0, .24, .32, .035, .016, c, { sk: -.1, tx: .62 }); b.roll([[.66, .28, 0], [.68, .12, 0]], .016, C.chrome); b.puck(.875, .4, 0, .06, .08, C.chrome, { ax: 'x', r2: .02 });
+    return { lamps: null, wheels: [[.24, .29, .115], [.68, .001, .09]], top: .8, prop: [.9, .4] }; } },
+  loco: { len: 3, horn: [392, 494, 587], make(b, c = C.moss) { // 蒸汽机车
+    b.box(0, .27, 0, 2.6, .1, .66, .02, C.trim); b.box(.2, .355, 0, 2.1, .035, .76, .012, C.trim); b.puck(.36, .62, 0, .275, 1.56, c, { ax: 'x', n: 28, e: .02 }); b.puck(1.17, .62, 0, .262, .08, C.trim, { ax: 'x', n: 28, e: .02 }); b.puck(1.225, .62, 0, .19, .03, C.trim, { ax: 'x', n: 24 }); b.puck(1.245, .62, 0, .03, .03, C.brass, { ax: 'x' }); for (const x of [-.15, .3, .75]) b.puck(x, .62, 0, .281, .03, C.brass, { ax: 'x', n: 28, e: .008 });
+    b.box(-.86, .62, 0, .8, .52, .74, .035, c); two(s => { b.box(-.86, .98, .36 * s, .8, .06, .03, .01, c); for (const x of [-1.22, -.5]) b.box(x, .9, .34 * s, .06, .26, .05, .015, c); b.box(-.86, .6, .374 * s, .5, .22, .01, .004, C.brass); b.box(-.86, .6, .377 * s, .47, .19, .01, .004, c); }); b.loft({ x0: -1.34, x1: -.38, top: [[-1.34, 1.07], [-.38, 1.07]], bot: [[-1.34, .99], [-.38, .99]], half: [[-1.34, .42], [-.38, .42]], n: 2.6, r: .03, tum: 0 }, C.trim);
+    b.puck(.92, 1.0, 0, .075, .3, C.trim, { r2: .095 }); b.puck(.92, 1.15, 0, .11, .035, C.brass); b.ball(.42, .89, 0, .11, .1, .11, C.brass); b.puck(-.02, .92, 0, .05, .14, C.brass); b.box(1.32, .27, 0, .06, .13, .72, .02, '#94493a'); two(s => { b.puck(1.38, .28, .24 * s, .055, .08, C.trim, { ax: 'x' }); b.box(.1, .2, .39 * s, 1.35, .035, .02, .008, C.chrome); b.puck(1.02, .27, .34 * s, .09, .3, c, { ax: 'x' }); }); b.puck(1.24, .9, 0, .05, .06, C.brass, { ax: 'x' });
+    return { lamps: [1.275, .9, 0, .04], wheels: [[.72, .34, .2], [.22, .34, .2], [-.28, .34, .2], [-.96, .34, .15]], top: 1.18, chimney: .92 }; } },
+  wagon: { len: 2, horn: [330, 415], make(b, c, load = 0) {
+    b.box(0, .27, 0, 1.66, .09, .62, .02, C.trim); b.box(-.88, .27, 0, .2, .04, .06, .015, C.trim); const wheels = [[.5, .33, .15], [-.5, .33, .15]];
+    if (load === 0) { b.box(0, .53, 0, 1.58, .44, .74, .035, c); b.loft({ x0: -.82, x1: .82, top: [[-.82, .86], [.82, .86]], bot: [[-.82, .74], [.82, .74]], half: [[-.82, .4], [.82, .4]], n: 2.6, r: .03, tum: 0 }, C.trim); two(s => { for (const x of [-.54, -.18, .18, .54]) b.box(x, .6, .372 * s, .25, .2, .01, .004, C.lampOn, { g: .6 }); b.box(0, .4, .374 * s, 1.56, .02, .01, .004, C.brass); }); }
+    else { b.box(0, .48, 0, 1.6, .32, .74, .025, c); two(s => { for (let i = 0; i < 6; i++) b.box(-.7 + i * .28, .48, .375 * s, .03, .32, .02, .006, C.trim); }); if (load === 1) { b.loft({ x0: -.74, x1: .74, top: [[-.74, .66], [-.3, .78], [.2, .8], [.74, .66]], bot: [[-.74, .5], [.74, .5]], half: [[-.74, .33], [.74, .33]], n: 2.4, r: .05, tum: 0 }, '#4a4744'); } else for (const [x, z, k] of [[-.5, .16, C.ochre], [-.5, -.16, C.birch], [-.05, .02, C.leather], [.42, .15, C.birch], [.42, -.16, C.wood]]) b.box(x, .72, z, .36, .26, .28, .02, k); }
+    return { lamps: null, wheels, top: .9 }; } },
+  // ── 展示架上的收藏 ──
+  roadster: { horn: [330, 660], make(b) { return MODELS.racer.make(b, '#2f5a45'); } },
+  decker: { len: 3, horn: [277, 349], make(b) { // 双层巴士
+    const c = '#a5503d', wheels = [[.86, .34, .19], [-.8, .34, .19]], B = { x0: -1.3, x1: 1.3, top: [[-1.3, .46], [1.3, .46]], bot: [[-1.3, .14], [1.3, .14]], half: [[-1.3, .37], [1.3, .37]], n: 6, r: .1, tum: 0 }; b.loft(B, c); const P = [1.2, .72, .24, -.24, -.72, -1.18].map((x, i) => [x, x, i % 5 ? .014 : .04]);
+    house(b, { x0: -1.29, x1: 1.28, base: .46, top: [[-1.29, .74], [1.28, .74]], half: [[-1.29, .364], [1.28, .36]], tum: .02, roofX: [-1.29, 1.28], pillars: P }, c, c); b.loft({ x0: -1.3, x1: 1.3, top: [[-1.3, .9], [1.3, .9]], bot: [[-1.3, .7], [1.3, .7]], half: [[-1.3, .37], [1.3, .37]], n: 6, r: .08, tum: 0 }, c); house(b, { x0: -1.29, x1: 1.28, base: .9, top: [[-1.29, 1.18], [1.28, 1.18]], half: [[-1.29, .364], [1.28, .36]], tum: .04, roofX: [-1.29, 1.28], pillars: P }, c, C.ivory);
+    along(b, B, .43, -1.2, 1.2, .01, C.ivory); along(b, { ...B, top: [[-1.3, .9], [1.3, .9]], bot: [[-1.3, .7], [1.3, .7]] }, .8, -1.2, 1.2, .012, C.ivory); arches(b, wheels, .366); lampAt(b, 1.295, .32, .26, .05); tail(b, -1.3, .32, .27, .08); b.box(1.3, .8, 0, .02, .1, .44, .008, C.trim); return { lamps: [1.322, .32, .26, .05], wheels, top: 1.2 }; } },
+  digger: { horn: [196, 247], make(b) {
+    two(s => { b.loft({ x0: -.68, x1: .5, top: [[-.68, .3], [.5, .3]], bot: [[-.68, .02], [.5, .02]], half: [[-.68, .1], [.5, .1]], n: 5, r: .13, tum: 0, z: .28 * s }, C.tyre); for (let i = 0; i < 4; i++) b.puck(-.48 + i * .26, .16, .385 * s, .07, .02, C.chrome, { ax: 'z' }); }); b.puck(-.1, .34, 0, .24, .08, C.trim); b.loft({ x0: -.78, x1: .3, top: [[-.78, .62], [-.3, .66], [.3, .56]], bot: [[-.78, .38], [.3, .38]], half: [[-.78, .33], [.3, .33]], n: 5, r: .08, tum: .04 }, C.ochre); house(b, { x0: -.28, x1: .3, base: .58, top: [[-.28, .96], [.18, .96], [.3, .6]], half: [[-.28, .16], [.3, .16]], tum: .06, roofX: [-.28, .2], pillars: [[.27, .19], [-.22, -.22, .03]], bot: [[-.28, .5], [.3, .5]] }, C.ochre, C.ivory); for (let i = 0; i < 4; i++) b.box(-.785, .46 + i * .04, 0, .012, .012, .4, .004, C.trim);
+    b.roll([[.2, .55, .24], [.5, 1.1, .24], [.74, 1.2, .24]], .05, C.ochre, { ten: .35, n: 8 }); b.roll([[.74, 1.2, .24], [.86, .66, .24]], .038, C.ochre); b.roll([[.34, .56, .24], [.52, .98, .24]], .022, C.chrome); b.box(.83, .44, .24, .2, .26, .3, .05, C.trim, { rz: .5 }); two(s => b.box(.93, .36, .24 + .09 * s, .06, .03, .03, .01, C.chrome)); return { lamps: null, wheels: [], top: 1.2 }; } },
+  bullet: { len: 3, horn: [784, 988], voice: 'zoom', make(b) { // 高速动车组车头
+    const B = { x0: -1.4, x1: 1.4, top: [[-1.4, .82], [-.1, .82], [.35, .77], [.85, .56], [1.4, .32]], bot: [[-1.4, .1], [1.4, .12]], half: [[-1.4, .37], [.2, .37], [.8, .31], [1.4, .13]], n: 3.4, r: .06, tum: .06, s: 40 }; b.loft(B, '#f2efe8'); b.loft({ ...B, x0: -1.41, x1: 1.36, top: [[-1.41, .26], [1.36, .24]], half: B.half.map(([x, z]) => [x, z + .008]), bot: [[-1.41, .09], [1.36, .11]] }, C.slate);
+    b.loft({ x0: .34, x1: .86, top: [[.34, .765], [.5, .745], [.86, .57]], bot: [[.34, .6], [.86, .5]], half: [[.34, .2], [.6, .24], [.86, .16]], n: 2.6, r: .05, tum: .1 }, C.glass); two(s => { for (let i = 0; i < 6; i++) b.box(-1.18 + i * .22, .58, .36 * s, .15, .13, .022, .01, C.glass); b.box(.18, .5, .366 * s, .16, .4, .012, .004, C.stone); }); along(b, B, x => .38 - Math.max(0, x - .5) * .1, -1.36, 1.2, .018, '#2f6fa5', 0); two(s => b.box(1.18, .335, .17 * s, .16, .03, .05, .012, C.chrome, { ry: -.5 * s })); b.box(-1.0, .85, 0, .5, .05, .4, .02, C.stone); return { lamps: [1.31, .27, .12, .03], wheels: [], top: .86 }; } },
+  tractor: { horn: [180, 226], make(b) {
+    const c = '#4d6f4a'; b.loft({ x0: -.1, x1: .8, top: [[-.1, .62], [.5, .6], [.8, .53]], bot: [[-.1, .32], [.8, .34]], half: [[-.1, .17], [.8, .15]], n: 4, r: .06, tum: .05 }, c); b.box(.1, .33, 0, 1.2, .1, .2, .03, C.trim); two(s => { b.loft({ x0: -.82, x1: -.02, top: [[-.82, .5], [-.42, .74], [-.02, .52]], bot: [[-.82, .42], [-.42, .68], [-.02, .44]], half: [[-.82, .1], [-.02, .1]], n: 4, r: .03, tum: 0, z: .3 * s }, c); for (let i = 0; i < 3; i++) b.box(.3 + i * .12, .5, .17 * s, .07, .1, .01, .003, C.trim); for (const x of [-.7, -.06]) b.roll([[x, .55, .2 * s], [x + .03, 1.05, .19 * s]], .018, C.trim); }); b.box(-.36, 1.07, 0, .82, .045, .54, .02, C.ivory); b.box(-.52, .62, 0, .22, .06, .24, .025, C.leather); b.box(-.64, .74, 0, .06, .22, .24, .025, C.leather); b.torus(-.16, .73, 0, .08, .012, C.trim, { ry: Math.PI / 2, rz: .5 }); b.puck(.5, .78, .06, .022, .36, C.trim, { n: 8 }); b.puck(.81, .46, 0, .1, .02, C.trim, { ax: 'x' }); lampAt(b, .8, .53, .1, .032); return { lamps: [.822, .53, .1, .032], wheels: [[.58, .27, .17], [-.42, .31, .33]], top: 1.1 }; } },
+  heli: { horn: [880, 700], voice: 'zoom', make(b) {
+    const c = C.slate; b.loft({ x0: -.45, x1: .76, top: [[-.45, .7], [0, .82], [.4, .76], [.76, .5]], bot: [[-.45, .5], [0, .28], [.5, .28], [.76, .4]], half: [[-.45, .1], [0, .27], [.4, .26], [.76, .1]], n: 2.5, r: .06, tum: 0 }, c); b.loft({ x0: .14, x1: .785, top: [[.14, .8], [.45, .755], [.785, .51]], bot: [[.14, .5], [.785, .42]], half: [[.14, .272], [.45, .262], [.785, .115]], n: 2.5, r: .05, tum: 0 }, C.glass); b.loft({ x0: -.96, x1: -.35, top: [[-.96, .68], [-.35, .7]], bot: [[-.96, .61], [-.35, .54]], half: [[-.96, .03], [-.35, .09]], n: 2, r: .02, tum: 0 }, c); b.box(-.92, .78, 0, .16, .32, .03, .012, C.ivory, { sk: -.08, tx: .7 }); b.box(-.76, .655, 0, .14, .02, .4, .008, C.ivory);
+    b.puck(0, .88, 0, .035, .14, C.chrome); b.box(0, .955, 0, 1.76, .014, .085, .006, C.trim, { ry: .5 }); b.box(0, .955, 0, 1.76, .014, .085, .006, C.trim, { ry: .5 + Math.PI / 2 }); b.puck(0, .965, 0, .05, .04, C.chrome); two(s => { b.roll([[.56, .12, .27 * s], [.46, .06, .27 * s], [-.36, .06, .27 * s]], .018, C.chrome); for (const x of [.28, -.18]) b.roll([[x, .32, .17 * s], [x, .07, .27 * s]], .014, C.chrome); b.puck(-.95, .74, .03 * s, .1, .008, C.trim, { ax: 'z', e: .003 }); b.box(-.06, .55, .268 * s, .22, .24, .012, .005, C.glass); }); return { lamps: null, wheels: [], top: 1 }; } },
+  rocket: { horn: [440, 1320], voice: 'zoom', make(b) { // 立在发射台上
+    b.puck(0, .03, 0, .5, .08, C.trim, { n: 28 }); b.puck(0, .085, 0, .4, .05, C.stone, { n: 28 }); const pr = [[.13, .16], [.2, .24], [.24, .5], [.235, .85], [.19, 1.12], [.09, 1.36], [.012, 1.48]]; b.put(new THREE.LatheGeometry([new THREE.Vector2(0, .16), ...pr.map(p => new THREE.Vector2(...p)), new THREE.Vector2(0, 1.485)], 28), C.ivory, 0, 0, 0); b.put(new THREE.LatheGeometry([new THREE.Vector2(.15, 1.23), new THREE.Vector2(.1, 1.36), new THREE.Vector2(.016, 1.5), new THREE.Vector2(0, 1.5)], 24), C.red, 0, 0, 0); b.puck(0, .56, 0, .246, .03, C.red, { n: 28, e: .01 }); b.puck(0, .14, 0, .1, .1, C.chrome, { r2: .06 });
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + .75; b.at(0, 0, 0, a, 1, () => b.box(.3, .3, 0, .22, .34, .03, .013, C.red, { sk: -.12, tx: .5 })); } b.puck(.12, .92, .19, .07, .03, C.chrome, { ax: 'z', ry: .55 }); b.puck(.125, .92, .2, .05, .032, C.glass, { ax: 'z', ry: .55 }); two(s => b.box(-.42, .5, .06 * s, .02, .9, .02, .008, C.chrome)); for (let i = 0; i < 7; i++) b.box(-.42, .12 + i * .13, 0, .016, .014, .12, .005, C.chrome); return { lamps: null, wheels: [], top: 1.5 }; } },
+  crane: { len: 3, horn: [208, 262], make(b) { cabover(b, C.ochre); b.box(-.45, .4, 0, 1.84, .1, .72, .025, C.trim); b.puck(-.7, .5, 0, .24, .1, C.stone); b.box(-.82, .68, 0, .56, .3, .5, .06, C.ochre); b.box(-.5, .7, -.2, .3, .32, .22, .05, C.glass); b.roll([[-.86, .8, .06], [.9, 1.22, .06]], .062, C.ochre, { n: 8 }); b.roll([[.2, 1.05, .06], [1.22, 1.3, .06]], .044, C.ivory, { n: 8 }); b.roll([[-.5, .7, .06], [.02, .98, .06]], .026, C.chrome); b.roll([[1.2, 1.28, .06], [1.2, 1.02, .06]], .007, C.trim, { n: 5 }); b.torus(1.2, .98, .06, .035, .012, C.chrome, { ry: 1.2 }); two(s => { b.box(.3, .3, .39 * s, .09, .2, .05, .015, C.stone); b.box(-1.28, .3, .39 * s, .09, .2, .05, .015, C.stone); }); return { lamps: cabLamps, wheels: WT, top: 1.3 }; } },
+  steam: { len: 3, horn: [392, 494, 587], voice: 'toot', make(b) { return MODELS.loco.make(b, '#2f4f46'); } },
+  gold: { horn: [523, 659, 784], make(b) { return auto(b, '#d3a042', { ...SEDAN, roof: C.trim, L: 1.8 }); } },
+  biplane: { wide: 2, horn: [698, 932], voice: 'zoom', make(b) { const r = MODELS.plane.make(b, C.navy); two(s => { b.box(.14, .33, .52 * s, .36, .04, .78, .018, C.navy, { m: 3 }); for (const x of [.02, .26]) b.roll([[x, .34, .78 * s], [x, .73, .78 * s]], .01, C.chrome); }); return { ...r, prop: undefined }; } },
+};
+const GOLDPAINT = new Set(['#d3a042']);
+const SHELF = ['roadster', 'decker', 'digger', 'bullet', 'tractor', 'heli', 'camper', 'rocket', 'steam', 'crane', 'biplane', 'gold'];
+const PAINT = { sedan: [[C.slate, C.slate], [C.birch, C.birch], [C.moss, C.moss], [C.clay, C.clay]], beetle: [[C.sage], [C.blush], [C.birch], [C.mist]], taxi: [[]], police: [[]], jeep: [[C.moss], [C.sandy], [C.teal]], cabrio: [[C.mist], [C.birch], [C.teal]], camper: [[C.sage], [C.blush], [C.mist]], pickup: [[C.teal], [C.clay], [C.moss]], racer: [[C.moss], [C.slate], [C.birch]],
+  bus: [[C.sage], [C.mist], [C.ochre]], dump: [[C.ochre], [C.teal]], fire: [[]], milk: [[C.slate], [C.moss]], parcel: [[C.navy, C.ivory], [C.clay, C.birch], [C.teal, C.ivory]], logs: [[C.moss], [C.slate]], mixer: [[C.mist, C.ivory], [C.clay, C.birch]] };
+const SMALL = ['sedan', 'beetle', 'taxi', 'police', 'jeep', 'cabrio', 'camper', 'pickup', 'racer'], BIG = ['bus', 'dump', 'fire', 'milk', 'parcel', 'logs', 'mixer'];
+
+const models = new Map();
+function model(kind, paint = []) {
+  const key = kind + paint.join();
+  if (!models.has(key)) { const b = new Clay(.003, .2), spec = MODELS[kind].make(b, ...paint); models.set(key, { ...MODELS[kind], ...spec, tint: typeof paint[0] === 'string' ? paint[0] : { hero: C.red, taxi: C.ochre, police: C.navy, fire: C.clay }[kind] || C.ivory, geo: b.build(.9, .34) }); }
+  return models.get(key);
+}
+
+// ───────────────────────── 舞台：渲染器、一屏一个光、共享的实例化零件 ─────────────────────────
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(24, 1, 1, 160);
+const hemi = new THREE.HemisphereLight('#ffffff', '#ffffff', 1), sun = new THREE.DirectionalLight('#ffffff', 2);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 2.6; sun.shadow.bias = -.0006; sun.shadow.normalBias = .02;
+Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 50 });
+scene.add(hemi, sun, sun.target);
+(() => { // 柔光箱，只用来给漆面和玻璃反光
+  const s = new THREE.Scene(), box = (c, i, x, y, z, w, h) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(i), side: 2 })); m.position.set(x, y, z); m.lookAt(0, 0, 0); s.add(m); };
+  s.background = new THREE.Color('#6f6670'); box('#fff0da', 11, -5, 7, -2, 3.4, 5); box('#dfeaff', 3.4, 6, 4, 2, 2, 6); box('#ffe6d8', 3, 0, 3, 8, 10, 1.6);
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(s, .012).texture; pm.dispose();
+})();
+// 画面外一棵树投下来的叶影，轻轻晃
+const goboTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), R = rng(21); g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 512); g.filter = 'none';
+  const leaf = (x, y, a, l) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(l * .45, -l * .34, l, 0); g.quadraticCurveTo(l * .45, l * .34, 0, 0); g.fill(); g.restore(); };
+  g.fillStyle = g.strokeStyle = 'rgba(0,0,0,.85)'; g.lineCap = 'round';
+  for (const [x0, y0, a0, n] of [[-20, 60, .5, 11], [-20, 230, .15, 9], [120, -20, 1.25, 9], [300, -20, 1.0, 8], [520, 330, 3.0, 7]]) { let x = x0, y = y0, a = a0; for (let i = 0; i < n; i++) { const l = 62 - i * 3; leaf(x, y, a - .85 + R() * .2, l); leaf(x, y, a + .85 - R() * .2, l); g.lineWidth = 5 - i * .4; g.beginPath(); g.moveTo(x, y); x += Math.cos(a) * 25; y += Math.sin(a) * 25; g.lineTo(x, y); g.stroke(); a += R() * .16 - .05; } leaf(x, y, a, 40); }
+  // 半影：自己做模糊（Safari 的画布没有 filter）
+  const im = g.getImageData(0, 0, 512, 512), d = im.data; let A = new Float32Array(512 * 512), B = new Float32Array(512 * 512); for (let i = 0; i < A.length; i++) A[i] = d[i * 4];
+  for (let k = 0; k < 2; k++) for (const [p, q] of [[1, 512], [512, 1]]) { for (let r = 0; r < 512; r++) for (let i = 0; i < 512; i++) { let s = 0; for (let j = -5; j <= 5; j++) s += A[r * q + (i + j & 511) * p]; B[r * q + i * p] = s / 11; } [A, B] = [B, A]; }
+  for (let i = 0; i < A.length; i++) d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = A[i]; g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c); return t;
+})();
+const LIGHT = { uGobo: { value: goboTex }, uGoboK: { value: .5 }, uGoboAt: { value: new THREE.Vector4(0, 0, 14, 0) }, uSlope: { value: new THREE.Vector2() }, uTop: { value: new THREE.Color(1, 1, 1) }, uLow: { value: new THREE.Color(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }, uAmb: { value: new THREE.Color(1, 1, 1) } };
+function lit(s) { // 在标准材质上加：每个零件自己的光泽/金属度、叶影、整屏色光渐变、背光边缘透色
+  Object.assign(s.uniforms, LIGHT);
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aMat; varying vec2 vMat; varying vec3 vWP;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvMat = aMat; vec4 wq = vec4(transformed, 1.);\n#ifdef USE_INSTANCING\nwq = instanceMatrix * wq;\n#endif\nvWP = (modelMatrix * wq).xyz;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vMat; varying vec3 vWP; uniform sampler2D uGobo; uniform float uGoboK; uniform vec4 uGoboAt; uniform vec2 uSlope, uRes; uniform vec3 uTop, uLow, uAmb;')
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.86, .1, vMat.x);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vMat.y;')
+    .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1. - vMat.x) * (1. - vMat.x);')
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      vec2 gu = (vWP.xz - vWP.y * uSlope - uGoboAt.xy) / uGoboAt.z + .5; float gb = 1. - uGoboK * (1. - texture2D(uGobo, gu + uGoboAt.w * vec2(gu.y, -gu.x)).r) * smoothstep(0., .12, gu.x) * smoothstep(1., .8, gu.x) * smoothstep(0., .12, gu.y) * smoothstep(1., .8, gu.y);
+      reflectedLight.indirectDiffuse *= uAmb; reflectedLight.directDiffuse *= gb; reflectedLight.directSpecular *= gb;`)
+    .replace('#include <opaque_fragment>', `float rim = 1. - saturate(dot(normal, normalize(vViewPosition))); outgoingLight += diffuseColor.rgb * rim * rim * rim * .22;
+      vec2 sc = gl_FragCoord.xy / uRes; outgoingLight *= mix(uLow, uTop, smoothstep(.05, .95, sc.y * .72 + (1. - sc.x) * .28));
+      #include <opaque_fragment>`);
+}
+const clayMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: colorTex, normalMap: normalTex, normalScale: new THREE.Vector2(.3, .3), envMapIntensity: .5 }); clayMat.onBeforeCompile = lit;
+const rawMat = clayMat.clone(); rawMat.vertexColors = false; rawMat.color.set('#c9a792'); rawMat.onBeforeCompile = s => { lit(s); s.fragmentShader = s.fragmentShader.replace('mix(.86, .1, vMat.x)', '.9').replace('metalnessFactor = vMat.y', 'metalnessFactor = 0.'); };
+
+const dyn = new THREE.Group(); scene.add(dyn);
+function instanced(geo, mat, n, shadow) { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.castShadow = !!shadow; m.receiveShadow = !!shadow; m.count = 0; dyn.add(m); return m; }
+const tinted = (m, n) => { m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); return m; };
+const wheelGeo = (() => { // 轮胎 + 五辐轮毂
+  const b = new Clay(0, .1); b.puck(0, 0, 0, 1, .9, C.tyre, { ax: 'z', e: .16, n: 30 }); two(s => { b.puck(0, 0, .43 * s, .68, .06, '#4a4850', { ax: 'z', e: .02, n: 26 }); b.torus(0, 0, .45 * s, .65, .05, C.chrome); for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; b.box(Math.cos(a) * .34, Math.sin(a) * .34, .465 * s, .6, .15, .06, .025, C.chrome, { rz: a, k: 2, m: 1 }); } b.puck(0, 0, .48 * s, .16, .07, C.chrome, { ax: 'z', e: .02, n: 14 }); }); return b.build(.3, 0);
+})();
+const wheels = instanced(wheelGeo, clayMat, 160, true);
+const lampMat = new THREE.MeshBasicMaterial({ color: '#ffffff' }), lampsMesh = tinted(instanced(new THREE.SphereGeometry(1, 14, 8).scale(.35, 1, 1), lampMat, 80), 80);
+const bitsMesh = tinted(instanced(new Clay(.05).ball(0, 0, 0, 1, 1, 1, '#ffffff', { n: 12 }).build(.4, 0), clayMat, 90, true), 90);
+const radial = (stops) => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), a = g.createRadialGradient(64, 64, 4, 64, 64, 64); stops.forEach(([k, s]) => a.addColorStop(k, s)); g.fillStyle = a; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); };
+const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), decal = o => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, ...o });
+// 接触阴影：颜色跟着当前场景的影子色走
+const blobMat = decal({ map: radial([[0, 'rgba(255,255,255,.75)'], [.5, 'rgba(255,255,255,.4)'], [1, 'rgba(255,255,255,0)']]) }), blobs = instanced(flat, blobMat, 40);
+// 加色的光：车灯光斑、触摸涟漪、被提示的车脚下的光圈
+const add = map => decal({ map, blending: THREE.AdditiveBlending, polygonOffsetFactor: -4 });
+const beams = tinted(instanced(flat, add(radial([[0, 'rgba(255,255,255,.9)'], [.35, 'rgba(255,255,255,.35)'], [1, 'rgba(255,255,255,0)']])), 80), 80);
+const rings = tinted(instanced(flat, add(radial([[0, 'rgba(255,255,255,0)'], [.62, 'rgba(255,255,255,0)'], [.84, 'rgba(255,255,255,.8)'], [1, 'rgba(255,255,255,0)']])), 12), 12);
+const POOLS = [wheels, lampsMesh, bitsMesh, blobs, beams, rings];
+const thumbList = [], bits = [];
+function addThumb(x, y, z) { thumbList.push({ x, y, z, t: 0 }); if (thumbList.length > 10) thumbList.shift(); }
+function puff(x, y, z, o = {}) { if (bits.length < 90) bits.push({ x, y, z, vx: o.vx || 0, vy: o.vy ?? .7, vz: o.vz || 0, g: o.g || 0, s: o.s || .1, t: 0, life: o.life || .9, c: new THREE.Color(o.c || '#fff7ea'), grow: o.grow ?? 1.2 }); }
+function crumbs(x, y, z, c, n = 5) { for (let i = 0; i < n; i++) { const a = Math.random() * TAU, v = .5 + Math.random() * 1.1; puff(x, y, z, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: .9 + Math.random() * 1.1, g: 7, s: .014 + Math.random() * .02, life: .5 + Math.random() * .3, c, grow: 0 }); } }
+
+// ───────────────────────── 一辆活的车：悬挂会点头后仰，车灯会眨眼 ─────────────────────────
+let now = 0, beat = 0, dusk = 0;
+const LON = new THREE.Color('#ffe9b0'), LOFF = new THREE.Color('#cfc6b4'), _c = new THREE.Color(), _w = new THREE.Matrix4();
+class Car {
+  constructor(m, stage) {
+    this.m = m; this.mesh = new THREE.Mesh(m.geo, clayMat); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.matrixAutoUpdate = false; this.mesh.frustumCulled = false;
+    stage.root.add(this.mesh); this.L = (m.wide ? 2 : m.len || 2) - .2;
+    Object.assign(this, { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, scale: 1, vy: 0, sq: 1, vsq: 0, sh: 0, vsh: 0, tsq: 1, shift: 0, lift: 0, roll0: Math.random() * 9, spin: 0, shut: 0, wink: 0, shake: 0, joy: 0, glow: 0, ph: Math.random() * 9, hidden: false, over: 0, dragged: false, bounce: 0, vb: 0 });
+  }
+  hop(h = 1) { if (this.y < .05) { this.vy = 2.3 * h; this.vb -= .5; } }
+  squish(k = 1) { this.vb -= 1.1 * k; }
+  honk(vol = 1) { const h = this.m.horn; this.blinkNow(.16); later(.26, () => this.blinkNow(.16)); if (this.m.voice) return sound[this.m.voice](); sound.horn(h, this.m.len === 3, vol); }
+  blinkNow(d = .2) { this.shut = Math.max(this.shut, d); }
+  step(dt) {
+    this.vsq += ((this.tsq - this.sq) * 340 - this.vsq * 13) * dt; this.sq = clamp(this.sq + this.vsq * dt, .7, 1.2);
+    this.vsh += ((this.tsh || 0) - this.sh) * 190 * dt - this.vsh * 9 * dt; this.sh = clamp(this.sh + this.vsh * dt, -.3, .3);
+    this.vb += (-this.bounce * 240 - this.vb * 9) * dt; this.bounce = clamp(this.bounce + this.vb * dt, -.09, .07); // 悬挂上下
+    if (this.vy || this.y > 0) { this.vy -= 13 * dt; this.y += this.vy * dt; if (this.y <= 0) { this.y = 0; if (this.vy < -.6) { this.land?.(); this.vb += this.vy * .42; } this.vy = 0; } }
+    this.shut = Math.max(0, this.shut - dt); this.shake = Math.max(0, this.shake - dt); this.glow = Math.max(0, this.glow - dt);
+  }
+  draw() {
+    if (this.hidden) { this.mesh.visible = false; return; }
+    this.mesh.visible = true;
+    const t = beat + this.ph, rock = this.shake ? Math.sin(beat * 26) * .045 * Math.min(1, this.shake * 2) : 0, sway = this.joy ? Math.sin(beat * 7 + this.ph) * .035 * this.joy : 0;
+    const S = this.scale, sx = this.sq * S, sy = (2 - this.sq) ** .7 * S, sz = (1 + (1 - this.sq) * .3) * S, c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    const M = this.mesh.matrix, e = M.elements, pose = (pitch, roll) => { _e.set(roll, 0, pitch); _m.makeRotationFromEuler(_e); const a = _m.elements; for (let i = 0; i < 3; i++) { const k = i * 4, q = i ? i > 1 ? sz : sy : sx; e[k] = (c * a[k] + s * a[k + 2]) * q; e[k + 1] = a[k + 1] * q; e[k + 2] = (-s * a[k] + c * a[k + 2]) * q; } e[3] = e[7] = e[11] = 0; e[15] = 1; e[12] = this.x + c * this.shift; e[13] = this.y + this.lift; e[14] = this.z - s * this.shift; };
+    // 轮子贴地，车身在悬挂上动
+    pose(this.pitch, this.roll); for (const [wx, wz, r] of this.m.wheels) for (const sd of [1, -1]) { _w.makeRotationZ(-this.roll0 / r); _w.scale(_s.set(r, r, .15)); _w.setPosition(wx, r - .008, wz * sd); _w.premultiply(M); wheels.setMatrixAt(wheels.count++, _w); }
+    pose(this.pitch - this.sh * .42 + sway * .6, this.roll + rock + sway); e[13] += (this.bounce + Math.sin(t * 2.1) * .0025) * S; this.mesh.matrixWorldNeedsUpdate = true;
+    const k = 1 / (1 + (this.y + this.lift) * 1.2), w = this.m.wide ? 1.7 : .98, L = this.L + .22;
+    if (!this.noBlob && this.y < .9 && blobs.count < 40) { _w.set(c * L * k * S, 0, s * w * k * S, this.x, 0, 1, 0, (this.floor || 0) + .02, -s * L * k * S, 0, c * w * k * S, this.z, 0, 0, 0, 1); blobs.setMatrixAt(blobs.count++, _w); }
+    if (this.glow && beams.count < 78) { const g = Math.min(1, this.glow * 2) * (.62 + .38 * Math.sin(beat * 6)), n = beams.count++; _w.set(c * L * 1.35, 0, s * w * 2, this.x, 0, 1, 0, .03, -s * L * 1.35, 0, c * w * 2, this.z, 0, 0, 0, 1); beams.setMatrixAt(n, _w); beams.setColorAt(n, _c.set('#fff1cf').multiplyScalar(g * .75)); }
+    // 车灯：平时关着，被碰、按喇叭、想提醒你时亮；傍晚一直亮
+    const Q = this.m.lamps; if (Q && !this.raw) for (const sd of Q[2] ? [1, -1] : [1]) {
+      if (lampsMesh.count > 78) break; const on = this.shut > 0 || this.dragged || this.joy > .6 ? 1 : dusk * .85, n = lampsMesh.count++;
+      _w.makeScale(Q[3], Q[3], Q[3]).setPosition(Q[0], Q[1], Q[2] * sd).premultiply(M); lampsMesh.setMatrixAt(n, _w); lampsMesh.setColorAt(n, _c.copy(LOFF).lerp(LON, on));
+      if (on > .1 && beams.count < 78 && this.y < .6) { const q = beams.count++, d = Q[0] + .62, x = this.x + c * d * S + s * Q[2] * sd, z = this.z - s * d * S + c * Q[2] * sd; _w.set(c * 1.35, 0, s * .5, x, 0, 1, 0, (this.floor || 0) + .035, -s * 1.35, 0, c * .5, z, 0, 0, 0, 1); beams.setMatrixAt(q, _w); beams.setColorAt(q, _c.set('#ffd98f').multiplyScalar(on * (dusk ? .36 : .3))); }
+    }
+    if (this.prop) { this.prop.visible = true; _w.makeRotationX(this.spin).setPosition(this.m.prop[0], this.m.prop[1], 0).premultiply(M); this.prop.matrix.copy(_w); }
+  }
+}
+
+// 一个场景（开始画面 / 关卡 / 展示架），切换时整个丢掉
+class Stage {
+  constructor() { this.root = new THREE.Group(); this.cars = []; this.props = []; this.junk = []; this.ticks = []; }
+  mesh(clay, uv, o = {}) { const g = clay.build(uv, o.ao ?? 0), m = new THREE.Mesh(g, clayMat); m.castShadow = o.cast ?? true; m.receiveShadow = true; this.junk.push(g); this.root.add(m); return m; }
+  prop(kind, x, z, o = {}) { // 可点的摆件：戳一下会弹
+    const P = PROPS[kind], b = new Clay(.006, .08); P.make(b, o); const m = this.mesh(b, .5, { ao: .2 }), y = o.y || 0, s = o.s || 1;
+    m.position.set(x, y, z); m.rotation.y = o.ry || 0; m.scale.setScalar(s);
+    const p = { kind, m, x, y, z, s, ry: o.ry || 0, h: (P.h || .8) * s, r: (P.r || .5) * s, sq: 1, v: 0, jy: 0, vy: 0, lean: 0, vl: 0, ph: Math.random() * 9, tap: P.tap, sway: P.sway || 0, busy: 0 };
+    this.props.push(p); return p;
+  }
+  car(kind, paint) { const c = new Car(model(kind, paint), this); c.kind = kind; if (c.m.prop) { const b = new Clay(0, .4); for (let i = 0; i < 2; i++) b.box(0, 0, 0, .02, .62, .06, .009, C.trim, { rx: i * Math.PI / 2 }); b.puck(.03, 0, 0, .05, .1, C.chrome, { ax: 'x', r2: .02 }); c.prop = this.mesh(b, .6); c.prop.matrixAutoUpdate = false; } this.cars.push(c); return c; }
+  step(dt) {
+    for (const c of this.cars) c.step(dt);
+    for (const p of this.props) {
+      p.v += ((1 - p.sq) * 220 - p.v * 9) * dt; p.sq = clamp(p.sq + p.v * dt, .7, 1.25); p.vl += (-p.lean * 90 - p.vl * 4) * dt; p.lean += p.vl * dt;
+      if (p.vy || p.jy > 0) { p.vy -= 12 * dt; p.jy += p.vy * dt; if (p.jy < 0) { p.jy = 0; p.vy = 0; p.v -= 1.6; } }
+      p.busy = Math.max(0, p.busy - dt);
+    }
+    for (const f of this.ticks) f(dt);
+  }
+  draw() {
+    for (const c of this.cars) c.draw();
+    for (const p of this.props) { const w = 1 / Math.sqrt(p.sq); p.m.scale.set(p.s * w, p.s * p.sq, p.s * w); if (!p.fly) p.m.position.y = p.y + p.jy + (p.float ? Math.sin(beat * .8 + p.ph) * .12 : 0); p.m.rotation.z = Math.sin(beat * 1.1 + p.ph) * p.sway + p.lean; }
+  }
+  dispose() { scene.remove(this.root); for (const g of this.junk) g.dispose(); }
+}
+
+// ───────────────────────── 场景摆件：像建筑模型里的小配景 ─────────────────────────
+const critter = (b, body, o = {}) => { b.ball(-.04, .28, 0, .27, .19, .17, body); b.ball(.23, .43, 0, .14, .125, .12, o.head || body); two(s => { b.puck(.1, .09, .09 * s, .032, .2, o.leg || body, { n: 10 }); b.puck(-.19, .09, .09 * s, .032, .2, o.leg || body, { n: 10 }); b.ball(.335, .46, .06 * s, .016, .02, .016, C.trim, { n: 8 }); }); };
+const PROPS = {
+  tree: { h: 1.7, r: .55, sway: .012, make(b, { c = C.moss }) { b.puck(0, .4, 0, .05, .84, C.bark, { r2: .035, n: 10 }); b.ball(0, 1.12, 0, .5, .47, .5, c, { n: 24 }); b.ball(.24, 1.42, .06, .32, .3, .32, c, { n: 20 }); b.ball(-.27, 1.3, -.08, .29, .27, .29, c, { n: 20 }); }, tap: 'tree' },
+  cypress: { h: 2.1, r: .32, sway: .012, make(b, { c = C.moss }) { b.puck(0, .14, 0, .05, .3, C.bark, { n: 10 }); b.lathe([[0, .2], [.14, .24], [.25, .48], [.27, .85], [.2, 1.35], [.1, 1.8], [.02, 2.08], [0, 2.1]], c); }, tap: 'tree' },
+  pine: { h: 1.9, r: .48, sway: .01, make(b, { c = C.moss, f }) { b.puck(0, .16, 0, .06, .34, C.bark, { n: 10 }); for (let i = 0; i < 4; i++) { const r = .5 - i * .1, y = .5 + i * .36; b.puck(0, y, 0, r, .46, c, { r2: .05, e: .05, n: 20 }); if (f) b.puck(0, y + .1, 0, r * .66, .27, f, { r2: .04, e: .04, n: 20 }); } }, tap: 'tree' },
+  palm: { h: 2, r: .6, sway: .02, make(b, { c = C.moss }) { b.roll([[0, 0, 0], [.1, .6, 0], [.05, 1.2, 0], [-.08, 1.7, 0]], .05, C.bark); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, x = Math.cos(a), z = Math.sin(a), l = .66 + (i % 2) * .12; b.at(-.08, 1.7, 0, -a, 1, () => b.loft({ x0: 0, x1: l, top: [[0, .03], [l * .35, .14], [l, -.24]], bot: [[0, 0], [l * .35, .115], [l, -.26]], half: [[0, .03], [l * .4, .1], [l, .012]], n: 2, r: .02, tum: 0, s: 14 }, c)); } b.ball(-.08, 1.68, 0, .08, .08, .08, C.bark); }, tap: 'tree' },
+  shrub: { h: .5, r: .4, make(b, { c = C.moss }) { b.ball(0, .2, 0, .32, .24, .3, c, { n: 20 }); b.ball(.27, .14, .1, .2, .16, .2, c, { n: 18 }); b.ball(-.25, .13, .08, .18, .14, .18, c, { n: 18 }); }, tap: 'tree' },
+  house: { h: 1.7, r: .85, make(b, { c = C.ivory, f = C.clay }) { b.box(0, .5, 0, 1.2, 1.04, .95, .03, c); b.box(0, 1.24, 0, 1.36, .5, 1.12, .03, f, { tx: .72, tz: .1 }); b.box(-.34, 1.42, .12, .15, .42, .15, .02, c); b.box(-.34, 1.63, .12, .19, .04, .19, .015, f); arch(b, .28, 0, .475, .24, .52, C.leather); two(s => { for (const x of [-.36, -.08]) { b.box(x, .56, .478 * s, .16, .28, .02, .006, C.glass); b.box(x, .405, .49 * s, .2, .025, .05, .008, f); } }); }, tap: 'house' },
+  tower: { h: 2.5, r: .5, make(b, { c = C.ivory, f = C.clay }) { b.box(0, .85, 0, .66, 1.74, .66, .03, c, { tx: .9, tz: .9 }); b.box(0, 1.76, 0, .74, .07, .74, .02, f); b.box(0, 2.08, 0, .72, .58, .72, .03, f, { tx: .06, tz: .06 }); b.ball(0, 2.42, 0, .035, .035, .035, C.brass); for (const y of [.55, 1.05, 1.5]) arch(b, 0, y - .1, .325 - y * .018, .13, .24, C.glass); }, tap: 'house' },
+  hospital: { h: 1.6, r: 1.05, make(b) { b.box(0, .62, 0, 2.0, 1.28, 1.0, .04, C.ivory); b.box(0, 1.3, 0, 2.1, .07, 1.1, .025, C.ivory); b.box(.55, 1.45, 0, .7, .26, .7, .03, C.ivory); for (const x of [-.72, -.4, .4, .72]) for (const y of [.42, .88]) b.box(x, y, .503, .2, .26, .02, .006, C.glass); b.box(0, .3, .5, .42, .58, .03, .008, C.glass); b.box(0, .64, .62, .62, .05, .34, .02, C.red); b.box(0, 1.0, .52, .34, .1, .05, .015, C.red); b.box(0, 1.0, .52, .1, .34, .05, .015, C.red); }, tap: 'house' },
+  hangar: { h: 1.6, r: 1.3, make(b, { c = C.ivory }) { b.puck(0, .1, 0, 1.12, 1.5, c, { ax: 'x', n: 40, e: .02 }); for (let i = -3; i < 4; i++) b.puck(i * .22, .1, 0, 1.135, .03, C.stone, { ax: 'x', n: 40, e: .008 }); b.puck(.745, .1, 0, 1.02, .02, C.trim, { ax: 'x', n: 40, e: .004 }); }, tap: 'house' },
+  sheep: { h: .6, r: .42, make(b) { critter(b, C.ivory, { head: '#5a4a4a', leg: '#5a4a4a' }); for (let i = 0; i < 11; i++) b.ball(-.05 + Math.cos(i * 2.4) * .16, .32 + (i % 3) * .05, Math.sin(i * 2.4) * .11, .12, .11, .11, C.ivory, { n: 12 }); two(s => b.ball(.2, .47, .13 * s, .035, .02, .055, '#5a4a4a', { n: 8 })); }, tap: 'sheep' },
+  cat: { h: .6, r: .4, make(b, { c = '#c98a55' }) { critter(b, c); two(s => b.puck(.21, .56, .07 * s, .042, .1, c, { r2: .008, n: 8 })); b.roll([[-.28, .32, 0], [-.42, .46, 0], [-.38, .66, 0]], .03, c); }, tap: 'cat' },
+  cow: { h: .75, r: .5, make(b) { b.at(0, 0, 0, 0, 1.3, () => { critter(b, C.ivory); b.ball(.35, .4, 0, .05, .055, .08, C.blush); b.ball(-.12, .37, .1, .1, .09, .08, C.leather); b.ball(.03, .38, -.09, .09, .08, .08, C.leather); two(s => b.roll([[.19, .53, .06 * s], [.21, .6, .1 * s]], .014, C.birch)); }); }, tap: 'cow' },
+  duck: { h: .4, r: .75, make(b) { b.puck(0, .01, 0, .9, .05, C.stone, { n: 36, e: .015 }); b.puck(0, .022, 0, .8, .05, '#4f97a0', { n: 36, e: .01, g: .9 }); b.at(.1, .04, 0, -.6, 1, () => { b.ball(0, .1, 0, .2, .11, .13, C.ivory); b.ball(.14, .25, 0, .085, .085, .08, C.ivory); b.ball(.24, .235, 0, .05, .018, .04, C.ochre); b.ball(-.18, .16, 0, .07, .035, .05, C.ivory, { rz: -.6 }); two(s => b.ball(.19, .275, .05 * s, .012, .015, .012, C.trim, { n: 6 })); }); }, tap: 'duck' },
+  bird: { h: .3, r: .4, make(b, { c = C.ivory }) { b.ball(0, .12, 0, .15, .095, .09, c); b.ball(.12, .2, 0, .07, .068, .065, c); b.puck(.2, .195, 0, .018, .06, C.ochre, { r2: .004, rz: -Math.PI / 2, n: 8 }); b.ball(-.17, .15, 0, .1, .022, .045, c, { rz: -.25 }); two(s => { b.ball(-.03, .14, .08 * s, .12, .03, .04, C.stone, { rz: .15 }); b.ball(.16, .22, .045 * s, .01, .012, .01, C.trim, { n: 6 }); }); }, tap: 'bird' },
+  lamp: { h: 1.6, r: .3, make(b) { b.puck(0, .05, 0, .1, .1, C.trim); b.puck(0, .75, 0, .022, 1.46, C.trim, { n: 8 }); b.roll([[0, 1.46, 0], [.06, 1.6, 0], [.22, 1.62, 0]], .02, C.trim); b.puck(.26, 1.58, 0, .1, .06, C.trim, { r2: .04 }); b.ball(.26, 1.53, 0, .06, .05, .06, C.lampOn, { g: .9 }); }, tap: 'pop' },
+  bench: { h: .45, r: .5, make(b) { for (let i = 0; i < 3; i++) b.box(0, .24, -.1 + i * .1, .8, .03, .08, .01, C.wood); for (let i = 0; i < 2; i++) b.box(0, .36 + i * .1, -.18, .8, .08, .03, .01, C.wood); two(s => b.box(.32 * s, .12, -.02, .03, .24, .26, .01, C.trim)); }, tap: 'pop' },
+  parasol: { h: 1.2, r: .6, sway: .01, make(b, { c = C.clay }) { b.puck(0, .6, 0, .022, 1.2, C.ivory, { n: 8 }); b.put(new THREE.LatheGeometry([[0, 1.34], [.1, 1.32], [.4, 1.18], [.66, .98], [.65, .965], [.38, 1.14], [0, 1.26]].map(p => new THREE.Vector2(...p)), 24), c, 0, 0, 0); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; b.roll([[Math.cos(a) * .08, 1.335, Math.sin(a) * .08], [Math.cos(a) * .4, 1.19, Math.sin(a) * .4], [Math.cos(a) * .65, .985, Math.sin(a) * .65]], .012, C.ivory, { n: 5 }); } b.ball(.42, .06, .3, .3, .05, .12, C.ivory); }, tap: 'pop' },
+  balloon: { h: 2, r: .7, make(b, { c = C.clay }) { b.lathe([[0, .66], [.14, .68], [.3, .9], [.5, 1.25], [.54, 1.55], [.42, 1.86], [.2, 2.02], [0, 2.06]], c, 36); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; b.roll([[.15, .7], [.31, .9], [.508, 1.25], [.548, 1.55], [.425, 1.87], [.12, 2.045]].map(([r, y]) => [Math.cos(a) * r, y, Math.sin(a) * r]), .02, C.ivory, { n: 5 }); } b.box(0, .3, 0, .26, .2, .26, .04, C.leather); two(s => two(q => b.roll([[.11 * s, .38, .11 * q], [.1 * s, .7, .1 * q]], .007, C.trim, { n: 4 }))); }, tap: 'balloon' },
+  snowman: { h: .9, r: .4, make(b) { b.ball(0, .24, 0, .27, .25, .27, '#fbfaf8', { n: 20 }); b.ball(0, .6, 0, .18, .175, .18, '#fbfaf8', { n: 18 }); two(s => b.ball(.055 * s, .65, .165, .014, .017, .012, C.trim, { n: 6 })); b.puck(0, .59, .2, .02, .11, C.ochre, { r2: .004, rx: Math.PI / 2, n: 8 }); b.torus(0, .46, 0, .14, .035, C.red, { rx: Math.PI / 2 }); b.puck(0, .77, 0, .16, .02, C.trim); b.puck(0, .84, 0, .1, .14, C.trim); }, tap: 'pop' },
+  rock: { h: .4, r: .45, make(b, { c = C.stone }) { b.ball(0, .12, 0, .36, .22, .28, c, { ry: .4 }); b.ball(.32, .06, .14, .18, .12, .15, c); }, tap: 'pop' },
+};
+function arch(b, x, y, z, w, h, c) { b.box(x, y + (h - w / 2) / 2, z, w, h - w / 2, .02, .004, c); b.puck(x, y + h - w / 2, z, w / 2, .02, c, { ax: 'z', n: 20, e: .003 }); }
+
+// 六种天光。先定太阳色 sun 和影子色 sh，地面、停车场、树都在这个光里；low→top 是整屏从近到远的渐变
+const THEMES = [
+  { sky: '#f8d8bd', land: '#eebc9d', lot: '#f2e2cd', kerb: '#fff4e2', sun: '#ffe3bd', sh: '#8a7fd0', low: '#d9b4d6', top: '#fff6e4', tile: '#fbeedd', trees: ['tree', 'cypress', 'tree'], leaf: ['#5f9488', '#7fae93'], house: ['#fbe9d6', '#d4745a'], pets: ['sheep', 'cat'], extra: ['balloon', 'duck', 'shrub', 'bench'] },
+  { sky: '#cfeadb', land: '#8fcabb', lot: '#dcebd4', kerb: '#f7f7e6', sun: '#fff0c4', sh: '#3f8fa6', low: '#a3cbe0', top: '#fbffe8', tile: '#d9eee0', trees: ['palm', 'palm', 'tree'], leaf: ['#3f8f7f', '#5fa885'], house: ['#f6f1dd', '#e39a62'], pets: ['cat', 'bird'], extra: ['duck', 'parasol', 'rock', 'parasol'] },
+  { sky: '#f7d48c', land: '#d9a764', lot: '#f1dcb2', kerb: '#fff1cf', sun: '#ffeccb', sh: '#a0687c', low: '#dcaa98', top: '#fff6dc', tile: '#f9e2b0', trees: ['cypress', 'tree', 'cypress'], leaf: ['#c4653f', '#a5774a'], house: ['#f7dcb0', '#c4563e'], pets: ['cat', 'cow'], extra: ['balloon', 'bench', 'shrub', 'rock'] },
+  { sky: '#dbe6ea', land: '#b3cbd2', lot: '#dfe5e2', kerb: '#f8f7ef', sun: '#fff1d8', sh: '#5f82bd', low: '#afbfe0', top: '#fbfcf4', tile: '#dfeaee', trees: ['pine', 'tree', 'pine'], leaf: ['#5a8a8c', '#7ea59c'], house: ['#f1ece0', '#5b7ea6'], pets: ['sheep', 'bird'], extra: ['lamp', 'shrub', 'balloon', 'bench'], bare: 1 },
+  { sky: '#f3e4e4', land: '#eceaf1', lot: '#cdd6e6', kerb: '#ffffff', sun: '#ffe4d0', sh: '#7a8fd4', low: '#c3c8ee', top: '#fffaf4', tile: '#eef0f7', trees: ['pine', 'pine', 'pine'], leaf: ['#5d8f97', '#7aa6a8'], house: ['#f3dfd2', '#b5524a'], pets: ['snowman', 'cat'], extra: ['lamp', 'snowman', 'rock', 'bench'], snow: 1 },
+  { sky: '#5d8291', land: '#4e7f8b', lot: '#86a9aa', kerb: '#d9d2bc', sun: '#ffbd86', sh: '#2f6a94', low: '#7f9ac9', top: '#ffeccb', tile: '#b7d0cf', trees: ['cypress', 'tree', 'cypress'], leaf: ['#2f6a6e', '#4a8580'], house: ['#c9c4ae', '#b5604a'], pets: ['cat', 'sheep'], extra: ['lamp', 'lamp', 'balloon', 'lamp'], dusk: 1 },
+];
+
+// ───────────────────────── 声音 ─────────────────────────
+const freq = n => 440 * 2 ** ((n - 69) / 12);
+const sound = {
+  horn(f, big, v = 1) { const d = big ? .3 : .13, reps = big ? 1 : 2; for (let k = 0; k < reps; k++) f.forEach((x, i) => { const t = k * .19 + (f.length > 2 ? i * .1 : 0); Kit.tone({ freq: x * .98, to: x, t, d, v: .1 * v, type: 'square', a: .02 }); Kit.tone({ freq: x, t, d, v: .1 * v, type: 'triangle', a: .02 }); }); },
+  squish(k = 1) { Kit.noise({ d: .12, v: .16 * k, freq: 900, to: 260, q: 1.4 }); Kit.tone({ freq: 210, to: 120, d: .1, v: .15 * k }); },
+  boing(k = 1) { Kit.tone({ freq: 150, to: 330, d: .1, v: .22 * k }); Kit.tone({ freq: 330, to: 180, t: .09, d: .16, v: .14 * k }); Kit.noise({ d: .06, v: .12 * k, freq: 500, q: 1 }); },
+  settle() { Kit.tone({ freq: 392, to: 523, d: .07, v: .14, type: 'triangle' }); Kit.noise({ d: .05, v: .1, freq: 700 }); },
+  gate() { for (let i = 0; i < 4; i++) Kit.tone({ freq: 500 + i * 110, t: i * .055, d: .05, v: .1, type: 'triangle' }); Kit.tone({ freq: 1175, t: .24, d: .4, v: .12 }); Kit.tone({ freq: 1568, t: .32, d: .5, v: .1 }); },
+  bell() { for (let i = 0; i < 6; i++) Kit.tone({ freq: i % 2 ? 880 : 1100, t: i * .16, d: .16, v: .1, type: 'triangle' }); },
+  siren() { for (let i = 0; i < 4; i++) Kit.tone({ freq: i % 2 ? 660 : 880, to: i % 2 ? 880 : 660, t: i * .26, d: .25, v: .07, type: 'triangle' }); },
+  toot() { for (const f of [392, 494, 587]) { Kit.tone({ freq: f, d: .22, v: .08, type: 'triangle', a: .04 }); Kit.tone({ freq: f, t: .32, d: .6, v: .09, type: 'triangle', a: .05 }); } Kit.noise({ d: .8, v: .06, freq: 2600 }); },
+  zoom() { Kit.tone({ freq: 90, to: 420, d: 1, v: .12, type: 'triangle' }); Kit.noise({ d: 1.1, v: .16, freq: 300, to: 2600 }); },
+  duck() { for (const t of [0, .2]) { Kit.tone({ freq: 480, to: 300, t, d: .1, v: .12, type: 'sawtooth' }); Kit.noise({ t, d: .1, v: .08, freq: 1200, q: 4 }); } },
+  cat() { Kit.tone({ freq: 620, to: 920, d: .16, v: .12, type: 'triangle', a: .03 }); Kit.tone({ freq: 920, to: 480, t: .17, d: .3, v: .12, type: 'triangle' }); },
+  sheep() { for (let i = 0; i < 7; i++) Kit.tone({ freq: i % 2 ? 420 : 370, t: i * .06, d: .06, v: .09, type: 'sawtooth' }); },
+  cow() { Kit.tone({ freq: 150, to: 210, d: .3, v: .15, type: 'sawtooth', a: .08 }); Kit.tone({ freq: 210, to: 130, t: .32, d: .5, v: .14, type: 'sawtooth' }); },
+  chick() { for (let i = 0; i < 3; i++) Kit.tone({ freq: 1800, to: 2700, t: i * .13, d: .06, v: .09 }); },
+  bird() { for (let i = 0; i < 4; i++) Kit.tone({ freq: 2100 + i * 160, to: 2900, t: i * .1, d: .06, v: .08 }); },
+  roar() { Kit.tone({ freq: 170, to: 80, d: .6, v: .2, type: 'sawtooth', a: .05 }); Kit.noise({ d: .6, v: .14, freq: 380, to: 160 }); },
+  tree() { Kit.noise({ d: .28, v: .14, freq: 3200, q: .6 }); Kit.tone({ freq: 260, to: 420, d: .1, v: .12 }); },
+  house() { Kit.tone({ freq: 784, d: .3, v: .14, type: 'triangle' }); Kit.tone({ freq: 622, t: .2, d: .45, v: .14, type: 'triangle' }); },
+  pop() { Kit.sfx.pop(); },
+  fanfare() { [[60, 0], [64, .1], [67, .2], [72, .32], [76, .32], [79, .32], [77, .56], [79, .68], [84, .8], [76, .8], [72, .8]].forEach(([n, t]) => { Kit.tone({ freq: freq(n), t, d: t >= .8 ? .9 : .26, v: .13, type: 'triangle' }); Kit.tone({ freq: freq(n + 12), t, d: .18, v: .05 }); }); },
+};
+// 配乐：木琴 + 拨弦低音，自己写的 8 小节小调子，每遍换一换
+const music = (() => {
+  const tune = ['E5 . G5 . A5 G5 E5 .', 'C5 . D5 . E5 . . .', 'A4 . C5 . D5 C5 A4 .', 'D5 . . D5 E5 . D5 .', 'E5 . G5 . C6 B5 G5 .', 'A5 . G5 . E5 . . .', 'F5 E5 D5 . E5 D5 C5 .', 'D5 . B4 . C5 . . .'].map(s => s.split(' '));
+  const chord = [[48, 52, 55], [45, 48, 52], [41, 45, 48], [43, 47, 50], [48, 52, 55], [45, 48, 52], [41, 45, 48], [43, 47, 50]], nn = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  let bus, step = 0, next = 0, loops = 0, duckT;
+  const pluck = (f, t, d, v, h) => { const c = Kit.ctx, g = c.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .006); g.gain.exponentialRampToValueAtTime(.0005, t + d); g.connect(bus); for (const [m, a] of h) { const o = c.createOscillator(), k = c.createGain(); o.frequency.value = f * m; k.gain.value = a; o.connect(k).connect(g); o.start(t); o.stop(t + d + .02); } };
+  const MAR = [[1, 1], [3.98, .22]], BASS = [[1, 1], [2, .35]], UKE = [[1, .7], [2, .4], [3, .15]];
+  function tick() {
+    const c = Kit.ctx; if (!c || c.state !== 'running') return;
+    if (!bus) { bus = c.createGain(); bus.gain.value = .3; bus.connect(Kit.out); }
+    if (next < c.currentTime) next = c.currentTime + .06;
+    while (next < c.currentTime + .35) {
+      const bar = (step >> 3) % 8, i = step % 8, ch = chord[bar], n = tune[bar][i], sw = i % 2 ? .035 : 0, soft = loops % 3 === 2;
+      if (n !== '.' && !(soft && i % 4)) { const m = nn[n[0]] + 12 * (+n[1] + 1); pluck(freq(m), next + sw, .55, .3, MAR); if (loops % 3 === 1 && i % 4 === 0) pluck(freq(m - 5), next + sw, .4, .1, MAR); }
+      if (i % 4 === 0) pluck(freq(ch[0] - (i ? 5 : 0)), next, .5, .32, BASS);
+      if (i % 2) for (const k of ch) pluck(freq(k + 12), next + sw, .16, .075, UKE);
+      step++; next += .29; if (step % 64 === 0) loops++;
+    }
+  }
+  return { start() { tick(); setInterval(tick, 110); }, duck(s) { if (!bus) return; const t = Kit.ctx.currentTime; bus.gain.cancelScheduledValues(t); bus.gain.setTargetAtTime(.1, t, .08); bus.gain.setTargetAtTime(.3, t + s, .5); } };
+})();
+let lastSaid = '', saidAt = -99;
+function say(t) { if (t === lastSaid && now - saidAt < 14) return; lastSaid = t; saidAt = now; Kit.say(t); music.duck(.7 + t.length * .19); }
+// 拖动声：低低的哼声 + 软泥摩擦
+const drag = { set(v, big) {
+  const c = Kit.ctx; if (!c || c.state !== 'running') return;
+  if (!this.g) {
+    this.o = c.createOscillator(); this.o.type = 'triangle'; this.f = c.createBiquadFilter(); this.f.type = 'lowpass'; this.f.frequency.value = 320; this.g = c.createGain(); this.g.gain.value = 0; this.o.connect(this.f).connect(this.g).connect(Kit.out); this.o.start();
+    const b = c.createBuffer(1, c.sampleRate, c.sampleRate), d = b.getChannelData(0); let l = 0; for (let i = 0; i < d.length; i++) { l = l * .93 + (Math.random() * 2 - 1) * .07; d[i] = l * 5 * (.5 + .5 * Math.sin(i / c.sampleRate * TAU * 13)); }
+    const n = c.createBufferSource(); n.buffer = b; n.loop = true; this.n = c.createGain(); this.n.gain.value = 0; n.connect(this.n).connect(Kit.out); n.start();
+  }
+  const t = c.currentTime; if (v < .01 && !this.on) return; this.on = v >= .01;
+  this.o.frequency.setTargetAtTime((big ? 62 : 88) + v * 11, t, .05); this.g.gain.setTargetAtTime(v < .01 ? 0 : .05 + Math.min(.07, v * .012), t, .05); this.n.gain.setTargetAtTime(Math.min(.12, v * .025), t, .04);
+} };
+
+// ───────────────────────── 补间与镜头 ─────────────────────────
+let tweens = [];
+const tween = (d, fn, done) => { const t = { d, t: 0, fn, done }; tweens.push(t); return t; };
+const later = (d, fn) => tween(d, null, fn);
+function stepTweens(dt) { const a = tweens; tweens = []; for (const t of a) { t.t += dt; const k = Math.min(1, t.t / t.d); t.fn?.(k); if (k < 1) tweens.push(t); else t.done?.(); } }
+
+const cam = { x: 0, y: 0, z: 0, d: 20, p: 1, a: 0 }, camTo = { ...cam }; let camSpeed = 3;
+const poseCam = (c, k) => { const r = Math.cos(k.p) * k.d; c.position.set(k.x + Math.sin(k.a) * r, k.y + Math.sin(k.p) * k.d, k.z + Math.cos(k.a) * r); c.lookAt(k.x, k.y, k.z); c.updateMatrixWorld(); };
+const probe = new THREE.PerspectiveCamera();
+// 算一个镜头，让所有点正好装进屏幕上的安全框
+function fit(pts, pad, p, a = 0, out = camTo) {
+  const W = innerWidth, H = innerHeight; probe.fov = camera.fov; probe.aspect = W / H; probe.near = 1; probe.far = 120; probe.updateProjectionMatrix();
+  const k = { x: 0, y: 0, z: 0, d: 20, p, a }, rw = W - pad.l - pad.r, rh = H - pad.t - pad.b;
+  for (let i = 0; i < 14; i++) {
+    poseCam(probe, k); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const q of pts) { _v.set(...q).project(probe); const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const ppu = H / (2 * k.d * Math.tan(camera.fov * Math.PI / 360)), dx = ((x0 + x1) / 2 - (pad.l + rw / 2)) / ppu, dy = ((y0 + y1) / 2 - (pad.t + rh / 2)) / ppu / Math.sin(p);
+    if (p < .5) { k.x += dx; k.y -= dy * Math.sin(p) / Math.cos(p); } else { k.x += Math.cos(a) * dx + Math.sin(a) * dy; k.z += Math.cos(a) * dy - Math.sin(a) * dx; } // 低机位上下移，高机位前后移
+    k.d *= 1 + (Math.max((x1 - x0) / rw, (y1 - y0) / rh) - 1) * .9;
+  }
+  return Object.assign(out, k);
+}
+const portrait = () => innerHeight > innerWidth;
+const toScreen = (x, y, z) => { _v.set(x, y, z).project(camera); return { x: (_v.x + 1) / 2 * innerWidth, y: (1 - _v.y) / 2 * innerHeight }; };
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function onPlane(px, py, y) { ndc.set(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2); ray.setFromCamera(ndc, camera); const o = ray.ray.origin, d = ray.ray.direction, t = (y - o.y) / d.y; return { x: o.x + d.x * t, z: o.z + d.z * t }; }
+
+// ───────────────────────── 关卡场景 ─────────────────────────
+let stage = null, mode = 'title', G = null; // G：当前关
+let done = Kit.store.get('parking.done') || {}, seenTypes = Kit.store.get('parking.seen') || {}, endless = Kit.store.get('parking.endless') || 0, lastLevel = Kit.store.get('parking.last') || 0;
+const doneCount = () => Object.keys(done).length;
+const EVERY = 4, unlocked = () => Math.min(SHELF.length, Math.floor(doneCount() / EVERY));
+
+const badge = (b, n) => { // 数字圆牌
+  b.puck(0, 0, 0, .25, .05, C.ivory, { n: 32, e: .018 }); b.torus(0, .026, 0, .212, .007, C.trim, { rx: Math.PI / 2 });
+  const S = { 1: [[-.06, -.07], [.015, -.125], [.015, .125]], 2: [[-.078, -.06], [0, -.125], [.078, -.055], [-.078, .115], [.085, .115]], 3: [[-.075, -.1], [.02, -.125], [.07, -.065], [-.01, -.005], [.078, .06], [.015, .125], [-.08, .1]] }[n];
+  b.roll(S.map(([x, z]) => [x, .03, z]), .019, C.trim, { ten: n === 1 ? .05 : .5, seg: 24 });
+};
+const VEC = { r: [1, 0], l: [-1, 0], d: [0, 1], u: [0, -1] }, YAW = { r: 0, l: Math.PI, d: -Math.PI / 2, u: Math.PI / 2 };
+// 换光：太阳方向、太阳色、影子色、近远渐变、叶影位置
+function setLight(T, o = {}) {
+  const [sx, sy, sz] = o.sun || [-8.5, 9.5, -3.2]; sun.position.set(sx, sy, sz); LIGHT.uSlope.value.set(sx / sy, sz / sy); sun.color.set(T.sun); sun.intensity = o.power || 3.7;
+  scene.background = new THREE.Color(T.sky); scene.fog = new THREE.Fog(T.sky, o.fog?.[0] || 40, o.fog?.[1] || 95);
+  const s = new THREE.Color(T.sh), l = s.r * .3 + s.g * .55 + s.b * .15; LIGHT.uAmb.value.setRGB(s.r / l, s.g / l, s.b / l).lerp(_c.set('#ffffff'), T.dusk ? .3 : .42).multiplyScalar(T.dusk ? .6 : .66); hemi.intensity = .55;
+  LIGHT.uLow.value.set(T.low).lerp(_c.set('#ffffff'), .42); LIGHT.uTop.value.set(T.top); blobMat.color.set(T.sh).multiplyScalar(.42); dusk = T.dusk ? 1 : 0;
+  const g = o.gobo || [-3, -1, 13, .5]; LIGHT.uGoboAt.value.set(g[0], g[1], g[2], 0); LIGHT.uGoboK.value = g[3];
+}
+const mix = (a, b, k) => '#' + new THREE.Color(a).lerp(_c.set(b), k).getHexString();
+function ground(S, T, y) { const b = new Clay(.06, .02, .2); b.put(new THREE.PlaneGeometry(120, 120, 80, 80).rotateX(-Math.PI / 2), T.land, 0, y - .05, 0); S.mesh(b, .45, { cast: false }); } // 微微起伏的地面
+
+function loadLevel(i, isEndless) {
+  const L = isEndless ? ENDLESS[i] : LEVELS[i], P = parseLevel(L), R = rng(isEndless ? 900 + i * 7 + endless : i * 131 + 17), T = THEMES[isEndless ? (R() * 6 | 0) : Math.floor(i / 8) % 6];
+  if (stage) stage.dispose(); tweens = []; bits.length = thumbList.length = 0; active.clear(); hint.stop();
+  const S = stage = new Stage(), W = P.w, H = P.h, hx = W / 2, hz = H / 2; scene.add(S.root); setLight(T, { gobo: [-hx - .6, -.6, 9 + W, .55], power: T.dusk ? 2.9 : 3.7 });
+  G = { L, P, i, isEndless, T, S, cars: [], gates: [], pads: [], moves: 0, history: [], solved: false, plan: null, gen: null, wrong: 0, bumps: 0, lastDist: null, idle: 0, stage: 0, tried: 0, exits: 0, ready: false };
+  const lanes = []; // 路和铁轨占住的条带，摆件避开
+  const roads = P.cars.filter(c => c.gate).map(c => ({ side: c.side, at: c.c + c.wid / 2 - (c.v ? hx : hz), wid: c.wid, car: c }));
+
+  // 地面、一块块铺石的停车场、路
+  ground(S, T, -.07);
+  const lot = new Clay(.0015, .06), line = T.kerb; lot.box(0, -.08, 0, W + .46, .16, H + .46, .05, T.lot, { m: 6 });
+  { const g = mix(T.lot, T.sh, .2); for (let x = 1; x < W; x++) lot.box(x - hx, -.008, 0, .02, .03, H, .005, g, { k: 2, m: 8 }); for (let y = 1; y < H; y++) lot.box(0, -.008, y - hz, W, .03, .02, .005, g, { k: 2, m: 8 }); }
+  for (const r of roads) {
+    const [dx, dz] = VEC[r.side], e = dx ? hx : hz, len = 40, cx = dx ? dx * (e + len / 2 + .1) : r.at, cz = dz ? dz * (e + len / 2 + .1) : r.at, w = r.wid + .16;
+    lot.box(cx, -.08, cz, dx ? len : w, .14, dx ? w : len, .04, mix(T.lot, T.land, .22), { m: 12 }); two(s => lot.box(dx ? cx + dx * .3 : r.at + s * w / 2, -.03, dz ? cz + dz * .3 : r.at + s * w / 2, dx ? len : .06, .1, dx ? .06 : len, .025, line, { m: 9, k: 2 }));
+    for (let k = 0; k < 22; k++) { const q = e + 2.3 + k * 1.5; lot.box(dx ? dx * q : r.at, -.012, dz ? dz * q : r.at, dx ? .6 : .055, .02, dx ? .055 : .6, .008, line, { k: 2 }); }
+    if (P.type === 'plane') for (let k = -3; k <= 3; k++) { const q = e + 1.35; if (k) lot.box(dx ? dx * q : r.at + k * .27, -.012, dz ? dz * q : r.at + k * .27, dx ? .8 : .1, .02, dx ? .1 : .8, .008, line, { k: 2 }); }
+    lanes.push({ dx, dz, at: r.at, w: r.wid / 2 + .3, both: false });
+  }
+  for (const r of P.rails) {
+    const z = r - hz + .5, n = 110; lot.box(0, -.075, z, 60, .14, .94, .04, mix(T.land, T.sh, .22), { m: 12 }); for (let k = 0; k < n; k++) lot.box((k - n / 2) * .4, .012, z, .13, .04, .8, .01, C.bark, { k: 2 }); two(s => { lot.box(0, .05, z + .27 * s, 50, .045, .045, .014, C.steel, { m: 9, k: 2 }); });
+    lanes.push({ dx: 1, dz: 0, at: z, w: .8, both: true });
+  }
+  S.mesh(lot, .5);
+  // 低矮的石头路缘，出口处断开
+  const kerb = new Clay(.004, .14), open = (side, k) => lanes.some(l => (side === 'r' || side === 'l') ? l.dx && (l.both || VEC[side][0] === l.dx) && Math.abs(k - hz + .5 - l.at) < l.w - .2 : l.dz && VEC[side][1] === l.dz && Math.abs(k - hx + .5 - l.at) < l.w - .2);
+  for (const side of 'ulrd') { const [dx, dz] = VEC[side], n = dx ? H : W, h = n / 2; let a = null; for (let k = 0; k <= n; k++) { const shut = k < n && !open(side, k); if (shut && a === null) a = k; if (!shut && a !== null) { const p = a === 0 ? -h - .22 : a - h, q = k === n ? h + .22 : k - h, m = (p + q) / 2, l = q - p; kerb.box(dx ? dx * (hx + .15) : m, .03, dz ? dz * (hz + .15) : m, dx ? .16 : l, .22, dx ? l : .16, .07, line, { m: 5 }); a = null; } } }
+  // 闸门：细长抬杆
+  for (const r of roads) {
+    const [dx, dz] = VEC[r.side], e = (dx ? hx : hz) + .3, half = r.wid / 2 + .06, px = s => dx ? dx * e : r.at + half * s, pz = s => dz ? dz * e : r.at + half * s, hinge = dx ? -1 : 1;
+    kerb.box(px(hinge), .24, pz(hinge), .17, .5, .17, .03, C.ivory); kerb.box(px(hinge), .5, pz(hinge), .19, .03, .19, .01, C.trim); kerb.box(px(-hinge), .18, pz(-hinge), .06, .38, .06, .015, C.trim);
+    const arm = new Clay(0, .3), al = r.wid + .1; for (let k = 0; k < 6; k++) arm.box((k + .5) * al / 6, 0, 0, al / 6, .055, .035, .008, k % 2 ? C.ivory : C.clay, { k: 2, m: 1 }); arm.box(-.1, 0, 0, .16, .09, .06, .02, C.trim);
+    const m = S.mesh(arm, .6); m.position.set(px(hinge), .4, pz(hinge) + (dx ? .0 : .0)); m.rotation.order = 'YXZ'; m.rotation.y = dx ? Math.PI / 2 * hinge : hinge > 0 ? Math.PI : 0;
+    const gate = { car: r.car, arm: m, open: 0, want: 0, v: 0, k: 0, road: r, dx, dz }; G.gates.push(gate);
+    // 地上的箭头：路通了才浮现
+    const ar = new Clay(0, .1); for (let k = 0; k < 3; k++) ar.roll([[-.1 + k * .3, .012, -.17], [.05 + k * .3, .012, 0], [-.1 + k * .3, .012, .17]], .024, '#fffaf0', { ten: .02, seg: 12, n: 6 }); gate.arrow = S.mesh(ar, .6, { cast: false }); gate.arrow.position.set(dx ? dx * (e + .6) : r.at, 0, dz ? dz * (e + .6) : r.at); gate.arrow.rotation.y = YAW[r.side]; gate.arrow.visible = false;
+    if (P.type === 'order') { const b = new Clay(0, .1); badge(b, r.car.turn + 1); const s = S.mesh(b, .8), o = r.wid / 2 + .42; s.position.set(dx ? dx * (e + .3) : r.at + o, .52, dz ? dz * (e + .3) : r.at - o); s.rotation.x = .75; kerb.puck(s.position.x, .22, s.position.z - .05, .018, .5, C.trim, { n: 8 }); gate.sign = s; }
+  }
+  S.mesh(kerb, .8, { ao: .15 });
+
+  // 车
+  const isHome = P.type === 'home', heroRed = P.type === 'exit', small = shuffle(SMALL.filter(k => !((isHome && k === 'police') || ((isHome || P.type === 'order') && k === 'taxi'))), R), big = shuffle(BIG.filter(k => !(k === 'fire' && (heroRed || isHome || P.type === 'ambulance' || P.type === 'plane'))), R), used = {};
+  const HOMEC = { R: C.red, Y: '#e3ad35', B: '#2a628f' }, NUMC = [C.ochre, C.teal, C.clay]; let si = 0, bi = 0;
+  P.cars.forEach((c, idx) => {
+    let kind, paint = [], face;
+    if (c.home !== null) { kind = 'plain'; paint = [HOMEC[c.id]]; }
+    else if (c.gate) { kind = { plane: 'plane', ambulance: 'ambulance', order: 'plain' }[P.type] || 'hero'; if (kind === 'plain') paint = [NUMC[c.turn]]; face = c.side; }
+    else { kind = c.len === 3 ? big[bi++ % big.length] : small[si++ % small.length]; const opts = shuffle(PAINT[kind], R); paint = opts.find(o => !used[o[0]]) || opts[0]; used[paint[0]] = 1; if (isHome) paint = paint.map(p => [C.ochre, C.navy, C.slate, C.clay].includes(p) ? C.birch : p); }
+    const car = S.car(kind, paint); face ||= c.v ? (R() < .72 ? 'd' : 'u') : (R() < .5 ? 'r' : 'l');
+    Object.assign(car, { c, idx, p: c.p, vis: c.p, vv: 0, yaw: YAW[face], dirSign: face === 'r' || face === 'd' ? 1 : -1, gone: false, ptr: null, start: c.p });
+    if (c.turn >= 0 && P.type === 'order') { const b = new Clay(0, .1); badge(b, c.turn + 1); car.badge = S.mesh(b, .8); }
+    if (c.gate) car.hero = true;
+    G.cars.push(car); place(car);
+  });
+  // 回家车位：嵌在地上的彩色石板
+  for (const car of G.cars) if (car.c.home !== null) {
+    const c = car.c, b = new Clay(.003, .1), col = HOMEC[c.id], w = c.len - .07, x = (c.v ? c.c + .5 : c.home + c.len / 2) - hx, z = (c.v ? c.home + c.len / 2 : c.c + .5) - hz;
+    const soft = mix(col, T.lot, .22); b.box(0, -.008, 0, w, .04, .93, .015, soft, { m: 3 }); b.box(0, .003, 0, w - .12, .03, .81, .012, '#fff7e8', { m: 3 }); b.box(0, .008, 0, w - .17, .03, .76, .012, soft, { m: 3 });
+    b.at(0, .02, 0, c.v ? -Math.PI / 2 : 0, 1, () => { b.roll([[-.17, .01, 0], [-.17, .01, .17], [.17, .01, .17], [.17, .01, 0]], .017, '#fff7e8', { ten: .01, seg: 30, n: 6 }); b.roll([[-.25, .01, .02], [0, .01, -.19], [.25, .01, .02]], .017, '#fff7e8', { ten: .01, seg: 20, n: 6 }); });
+    const m = S.mesh(b, .6, { cast: false }); m.position.set(x, 0, z); m.rotation.y = c.v ? Math.PI / 2 : 0; G.pads.push({ car, m, on: false });
+  }
+  // 火车
+  if (P.rails.length) {
+    G.trains = P.rails.map((r, k) => { const list = [S.car('loco', [k ? '#7d3b34' : C.moss])]; for (let j = 0; j < 3; j++) list.push(S.car('wagon', [[C.moss, C.clay, C.slate][(j + k) % 3], (j + k) % 3])); return { cars: list, x: -hx - 1.95, z: r - hz + .5, v: 0 }; }); placeTrains();
+    G.flash = []; for (const r of P.rails) for (const s of [-1, 1]) { const b = new Clay(0, .3); b.puck(0, .5, 0, .025, 1.0, C.ivory, { n: 8 }); two(q => { b.box(0, .98, .02, .52, .07, .025, .008, C.ivory, { rz: .72 * q }); b.puck(.12 * q, .7, .02, .065, .05, C.trim, { ax: 'z' }); }); b.box(0, .7, 0, .3, .04, .03, .01, C.trim); const m = S.mesh(b, .7), x = s * (hx + .5), z = r - hz + .5 + (s < 0 ? -.62 : .62); m.position.set(x, 0, z); }
+  }
+  scatter(S, T, R, hx, hz, lanes, P, roads);
+  S.ticks.push(levelTick); frameLevel(true);
+  // 车一辆辆轻轻落下来，主角最后到
+  G.cars.forEach((c, k) => { c.hidden = true; const order = c.hero ? G.cars.length : k; later(.12 + order * Math.min(.08, .6 / G.cars.length), () => { c.hidden = false; c.y = 1.1; c.vy = -1.5; c.land = () => { c.land = null; crumbs(c.x, .05, c.z, T.lot, 3); Kit.tone({ freq: 160 + k * 26, to: 220 + k * 30, d: .08, v: .1 }); }; }); });
+  later(.35 + Math.min(.7, G.cars.length * .08), () => { G.ready = true; plan(); intro(); });
+  $('lvno').textContent = isEndless ? '' : i + 1; refreshHud();
+  if (!isEndless) { lastLevel = i; Kit.store.set('parking.last', i); }
+}
+
+function scatter(S, T, R, hx, hz, lanes, P, roads) { // 背景克制：左后方一组树和房子，右边零星几样，前面留白
+  const taken = [], y = -.07, free = (x, z, r) => lanes.every(l => { const u = l.dx ? x : z, v = l.dx ? z : x, d = l.dx || l.dz; return Math.abs(v - l.at) > l.w + r || (!l.both && u * d < 0); }) && taken.every(t => Math.hypot(t[0] - x, t[1] - z) > (t[2] + r) * .92);
+  const put = (kind, x, z, o = {}) => { const r = PROPS[kind].r * (o.s || 1); if (!free(x, z, r)) return null; taken.push([x, z, r]); return S.prop(kind, x, z, { y, ...o }); };
+  const tryAt = (kind, spots, o = {}) => { for (const [x, z] of spots) { const p = put(kind, x, z, o); if (p) return p; } return null; };
+  const r0 = roads[0];
+  if (P.type === 'ambulance') { const [dx, dz] = VEC[r0.side], e = dx ? hx : hz; tryAt('hospital', dx ? [[dx * (e + 3), r0.at - 1.7], [dx * (e + 3), r0.at + 1.9]] : [[r0.at + 2, dz * (e + 2.4)], [r0.at - 2, dz * (e + 2.4)]], {}); }
+  if (P.type === 'plane') { const [dx, dz] = VEC[r0.side]; put('hangar', dx ? -dx * (hx + 1.7) : r0.at, dx ? r0.at : -dz * (hz + 1.9), { ry: YAW[r0.side], c: mix(T.house[0], T.house[1], .25) }); }
+  const hs = { c: T.house[0], f: T.house[1] };
+  tryAt('house', [[-hx - 2.0, -hz - 1.9], [hx + 2.1, -hz - 1.8], [0, -hz - 2.1]], { ...hs, ry: .35 }); tryAt('tower', [[-hx - 3.5, -hz - 1.3], [-hx - 3.4, -hz - 3.1], [hx + 3.4, -hz - 2.4]], { ...hs, ry: .35 });
+  const spots = [[-hx - 1.5, -hz - .5], [-hx - 2.4, -hz + .7], [-hx - .5, -hz - 1.9], [hx + 1.5, -hz - 1.4], [hx + 2.5, -hz - .5], [-hx - 3.2, -hz + .1], [hx * .3, -hz - 2.2]]; let bird;
+  spots.forEach(([x, z], i) => { const t = put(T.trees[i % 3], x + R() * .5 - .25, z + R() * .4 - .2, { c: T.leaf[i % 2], f: T.snow ? '#fbfaf8' : null, s: .82 + R() * .42, ry: R() * 6 }); if (t && !bird) { bird = S.prop('bird', t.x, t.z, { y: t.y + t.h * .97, ry: -1.1, c: T.dusk ? '#e9dcc0' : C.ivory }); bird.home = [t.x, bird.y, t.z]; } });
+  const near = shuffle([[hx + 1.5, hz - .3], [-hx - 1.6, hz - .4], [hx + 2.6, hz + .5], [-hx - 2.7, hz * .3], [hx + 1.7, 0], [-hx - 1.5, 1], [hx * .5, hz + 1.15], [-hx * .5, hz + 1.2]], R);
+  T.pets.forEach((k, i) => tryAt(k, near, { ry: -1.3 + R() * .9 - i * .7 })); T.extra.forEach((k, i) => { if (k === 'balloon') { const b = S.prop('balloon', hx + 2.4, -hz - 2.6, { y: 1.3, c: T.house[1], s: .85 }); b.float = 1; } else tryAt(k, near.slice(i).concat(near).filter(q => k !== 'parasol' || Math.abs(q[0]) > hx + 1), { c: k === 'rock' ? mix(C.stone, T.land, .4) : k === 'shrub' ? T.leaf[1] : i % 2 ? T.house[1] : C.ochre, ry: R() - .5 }); });
+}
+
+
+function place(car) { const { P } = G, c = car.c, a = car.vis + c.len / 2, b = c.c + c.wid / 2; car.x = (c.v ? b : a) - P.w / 2; car.z = (c.v ? a : b) - P.h / 2; }
+function placeTrains() { for (const t of G.trains) { let x = t.x; t.cars.forEach((c, i) => { c.x = x; c.z = t.z; c.lift = .055; c.roll0 = t.x; x -= i ? 1.82 : 2.3; }); } }
+function frameLevel(snap, won) {
+  const { P } = G, hx = P.w / 2, hz = P.h / 2, v = portrait(), m = v ? .32 : .5, pts = [], e = { l: m, r: m, u: m, d: m };
+  for (const g of G.gates) e[g.car.side] = v && g.dx ? .85 : 1.5; if (P.rails.length) { e.l = v ? 1.9 : 3.1; }
+  for (const x of [-hx - e.l, hx + e.r]) for (const z of [-hz - e.u, hz + e.d]) pts.push([x, 0, z], [x * .96, z < 0 ? .95 : .1, z]);
+  const small = Math.max(P.w, P.h) <= 4 ? 54 : 6, ui = clamp(Math.min(innerWidth, innerHeight) * .11, 80, 104) + 24;
+  fit(pts, won ? { l: v ? 20 : 120, r: v ? 20 : 120, t: Math.min(innerWidth, innerHeight) * .27, b: Math.min(innerWidth, innerHeight) * .27 } : v ? { l: 8, r: 8, t: 104, b: ui + 24 } : { l: ui + small, r: ui + small, t: 22 + small, b: 14 + small }, v ? 1.02 : .96);
+  if (snap) Object.assign(cam, camTo, { d: camTo.d * 1.1 }); camSpeed = 2.4;
+}
+const levelLine = () => {
+  const { L, P, i, isEndless } = G, t = P.type;
+  if (!isEndless && i === 0) return '小红车想出去玩，把挡路的车拖开吧！';
+  if (!seenTypes[t]) return { exit: '帮小红车开出去吧！', ambulance: '嘀嘟嘀嘟！救护车要出发，快让路！', home: '把小车拖回一样颜色的家吧！', rail: '火车要来啦，把铁轨上的车都挪开！', order: '一号车先走，二号车再走！', plane: '小飞机要起飞啦，帮它让出跑道！' }[t];
+  if (isEndless) return pickOne(['新的停车场来啦！', '这个难不倒你！', '再来一个！', '嘟嘟，出发！']);
+  return { exit: ['小红车又被堵住啦！', '嘀嘀，让一让！', '看看谁挡住了路？', '小红车准备好啦！'], ambulance: ['救护车来啦，快让路！', '嘀嘟嘀嘟，医院等着呢！'], home: ['红色回红色的家，蓝色回蓝色的家！', '小车们要回家啦！'], rail: ['火车呜呜叫，快让开铁轨！', '铁轨上不能停车哦！'], order: ['排好队，一号先走！', '按数字一辆一辆出发！'], plane: ['小飞机要上跑道啦！', '准备起飞，让一让！'] }[t][i % 4 % 2 + (t === 'exit' ? i % 2 * 2 : 0)] || '出发！';
+};
+function intro() {
+  const t = G.P.type, first = !seenTypes[t]; say(levelLine());
+  if (t === 'ambulance') sound.siren(); if (t === 'rail') sound.toot();
+  if (first) { seenTypes[t] = 1; Kit.store.set('parking.seen', seenTypes); }
+  const h = G.cars.find(c => c.hero); h?.hop(1); 
+  if (first || (!G.isEndless && G.i < 5)) later(.35, () => { if (!G.touched) hint.show(); });
+}
+
+// ───────────────────────── 规则：能滑多远、闸门、提示 ─────────────────────────
+const positions = () => G.cars.map(c => c.gone ? OUT : Math.round(c.p));
+const cellsOf = c => [Math.floor(c.p + .02), Math.ceil(c.p - .02) + c.c.len - 1]; // 拖到一半时两边的格子都算占着
+function blockedAt(car, k) { // k：沿车身方向的格子
+  for (const o of G.cars) { if (o === car || o.gone) continue; const [a, b] = cellsOf(o), c = car.c, q = o.c;
+    if (c.v === q.v) { if (k >= a && k <= b && c.c < q.c + q.wid && q.c < c.c + c.wid) return o; }
+    else if (k >= q.c && k < q.c + q.wid && c.c <= b && c.c + c.wid - 1 >= a) return o; }
+  return null;
+}
+function limits(car) {
+  const end = car.c.v ? G.P.h : G.P.w; let lo, hi, loBy = 'wall', hiBy = 'wall', b;
+  lo = clamp(Math.floor(car.p + .02), 0, car.c.max); hi = clamp(Math.ceil(car.p - .02), 0, car.c.max);
+  while (lo > 0) { if ((b = blockedAt(car, lo - 1))) { loBy = b; break; } lo--; }
+  while (hi + car.c.len < end) { if ((b = blockedAt(car, hi + car.c.len))) { hiBy = b; break; } hi++; }
+  return { lo, hi, loBy, hiBy };
+}
+const myTurn = car => turnOk(G.P, positions(), car.idx);
+function gateOpen(car) { if (!car.c?.gate || car.gone || !myTurn(car)) return false; const L = limits(car); return car.c.gate > 0 ? L.hiBy === 'wall' : L.loBy === 'wall'; }
+function updateGates(quiet) {
+  for (const g of G.gates) { const car = G.cars[G.P.cars.indexOf(g.car)], o = car.gone ? 1 : gateOpen(car) ? 1 : 0; if (o !== g.want) { g.want = o; if (!quiet && !car.gone) { if (o) { sound.gate(); car.hop(1.1); later(.3, () => !car.gone && car.honk(.7)); if (!G.isEndless && G.i < 5) later(1.0, () => { if (!car.gone && !car.dragged && gateOpen(car)) driveOut(car); }); } else Kit.tone({ freq: 500, to: 300, d: .14, v: .08, type: 'triangle' }); } } }
+}
+function plan() { G.plan = null; G.gen = solveGen(G.P, positions()); }
+function think() { // 每帧最多 4 毫秒
+  if (!G?.gen) return; const t = performance.now();
+  while (performance.now() - t < 4) { const r = G.gen.next(); if (r.done) { G.gen = null; G.plan = r.value; if (r.value) { if (G.lastDist !== null && r.value.dist > G.lastDist) G.wrong++; else if (r.value.dist < (G.lastDist ?? 99)) G.wrong = Math.max(0, G.wrong - 1); G.lastDist = r.value.dist; } break; } }
+}
+function settle() { // 所有手指都松开后
+  const now = positions(); if (G.before && G.before.some((p, i) => p !== now[i])) { G.history.push(G.before); G.moves++; } G.before = null;
+  updateGates(); refreshHud(); homeCheck(); plan();
+  if (!G.solved && isSolved(G.P, now)) win();
+}
+function homeCheck() { for (const p of G.pads) { const on = !p.car.dragged && Math.round(p.car.p) === p.car.c.home; if (on && !p.on) { Kit.sfx.ding(); p.car.hop(.9); p.car.joyT = 1.2; crumbs(p.car.x, .1, p.car.z, p.car.m.tint, 8); } p.on = on; } }
+
+const hint = {
+  t: 0, on: false,
+  target() { const m = G.plan?.path[0]; if (!m) return null; const car = G.cars[m.i], to = m.to === OUT ? (car.c.gate > 0 ? car.c.max + 1.8 : -1.8) : m.to; return { car, to }; },
+  show() { if (!G || G.solved || !G.ready) return; if (!G.plan) return later(.15, () => hint.show()); const h = this.target(); if (!h) return; Object.assign(this, h, { on: true, t: 0 }); h.car.shake = .5; h.car.glow = 3.6; h.car.blinkNow(.25); Kit.tone({ freq: 700, to: 900, d: .08, v: .07 }); },
+  stop() { this.on = false; $('hand').style.opacity = 0; },
+  step(dt) {
+    if (!this.on) return; this.t += dt; const T = 1.9, k = this.t % T / T; if (this.t > T * 2 || this.car.gone) return this.stop();
+    const { car, to } = this, m = smooth(clamp((k - .22) / .5, 0, 1)), q = lerp(car.p, to, m) + car.c.len / 2 - (car.c.v ? G.P.h : G.P.w) / 2, x = car.c.v ? car.x : q, z = car.c.v ? q : car.z, s = toScreen(x, .5, z);
+    const press = 1.1 - .18 * clamp((k - .08) / .1, 0, 1) + .18 * clamp((k - .76) / .1, 0, 1), el = $('hand'); el.style.opacity = k < .08 ? k / .08 : k > .86 ? (1 - k) / .14 : 1; el.style.transform = `translate(${s.x - 40}px,${s.y - 8}px) scale(${press})`;
+    if (k > .22 && k < .3) car.shake = .15;
+  },
+};
+function idleHints(dt) {
+  if (!G.ready || G.solved || hint.on || active.size) return; G.idle += dt;
+  const n = G.L.n, easy = n <= 4 || G.wrong >= 3 || G.bumps >= 5, h = hint.target(), wave = n <= 7 ? 13 : 20;
+  if (G.stage === 0 && G.idle > 6) { G.stage = 1; if (easy) { hint.show(); G.stage = 9; G.idle = -1; } else { const hero = G.cars.find(c => c.hero); hero?.hop(.9); hero?.honk(.5); } }
+  else if (G.stage === 1 && G.idle > wave) { G.stage = 2; if (h) { h.car.shake = 1.2; h.car.blinkNow(.3); h.car.squish(.6); h.car.glow = 2.2; sound.squish(.4); } }
+  else if (G.stage === 2 && G.idle > wave + 9) { hint.show(); G.stage = 9; G.idle = -4; }
+  else if (G.stage === 9 && G.idle > 7) { hint.show(); G.idle = -2; }
+}
+
+function levelTick(dt) {
+  const { P } = G; let fastest = 0, big = false;
+  for (const car of G.cars) {
+    if (car.gone) continue;
+    if (car.dragged) { const o = car.vis; car.vis += (car.p - car.vis) * (1 - Math.exp(-dt * 26)); const v = dt ? (car.vis - o) / dt : 0; car.vv = lerp(car.vv, v, .4); car.roll0 += (car.vis - o) * car.dirSign; car.tsh = clamp(-car.vv * .03, -.3, .3) * car.dirSign; car.tsq = 1 - Math.abs(car.over) * .85 + Math.min(.05, Math.abs(car.vv) * .007); car.lift = lerp(car.lift, .07, .25); if (Math.abs(car.vv) > fastest) { fastest = Math.abs(car.vv); big = car.c.len === 3; } }
+    else { const o = car.vis; car.vv += ((car.p - car.vis) * 260 - car.vv * 25) * dt; car.vis += car.vv * dt; car.roll0 += (car.vis - o) * car.dirSign; car.tsh = clamp(-car.vv * .02, -.2, .2) * car.dirSign; car.tsq = 1; car.lift = lerp(car.lift, 0, .3); }
+    // 被挤扁的时候，贴着障碍的那头不动
+    car.shift = lerp(car.shift, car.dragged && car.over ? Math.sign(car.over) * car.dirSign * car.L * (1 - Math.min(1, car.sq)) * .5 : 0, .5); if (Math.abs(car.over) > .06) car.shut = .1;
+    car.push = (car.push || 0) * Math.exp(-dt * 8); place(car); if (car.pushV) car.z += car.push; else car.x += car.push;
+    if (car.joyT > 0) { car.joyT -= dt; car.joy = 1; } else if (!G.solved) { const o = car.hero && gateOpenCached(car); car.joy = lerp(car.joy, o ? 1 : 0, .1); if (o) car.glow = .5; }
+  }
+  drag.set(fastest, big);
+  for (const g of G.gates) { g.v += ((g.want - g.open) * 160 - g.v * 10) * dt; g.open += g.v * dt; g.arm.rotation.z = g.open * 1.25; g.k = lerp(g.k, g.want && !G.solved ? 1 : 0, 1 - Math.exp(-dt * 6)); const on = g.want && !G.solved; g.arrow.visible = g.k > .02; if (g.arrow.visible) { const o = Math.sin(beat * 3.4) * .07; g.arrow.scale.setScalar(g.k); g.arrow.position.y = .005; if (g.dx) g.arrow.position.x = g.dx * (G.P.w / 2 + .85 + o); else g.arrow.position.z = g.dz * (G.P.h / 2 + .85 + o); } if (g.sign) g.sign.rotation.z = myTurnCached(g) ? Math.sin(beat * 5) * .1 : 0; }
+  for (const p of G.pads) p.m.position.y = p.on ? 0 : .006 + Math.sin(beat * 2.6) * .006;
+  for (const car of G.cars) { if (car.badge) { car.badge.visible = !car.hidden; const b = [-.2, car.m.top + .1], c = Math.cos(car.yaw); car.badge.position.set(car.x + b[0] * c + 0, car.y + car.lift + b[1] + car.bounce, car.z - b[0] * Math.sin(car.yaw)); car.badge.rotation.set(.42, 0, 0); } if (car.spinV) car.spin += car.spinV * dt; }
+  if (G.trains) { for (const t of G.trains) { t.x += t.v * dt; if (!G.solved) { t.cars[0].shift = 0; if (Math.random() < dt * 1.6) puff(t.x + .92, 1.3, t.z, { s: .1, life: 1.6, vx: -.2 }); } } placeTrains(); }
+  hint.step(dt); idleHints(dt); think();
+}
+const gateOpenCached = car => G.gates.some(g => g.want && g.car === car.c), myTurnCached = g => !g.car || G.exits === g.car.turn;
+
+// ───────────────────────── 触控 ─────────────────────────
+const active = new Map(); // pointerId → {car, off, …}
+const axisPos = (car, px, py) => { const w = onPlane(px, py, .35); return car.c.v ? w.z + G.P.h / 2 : w.x + G.P.w / 2; };
+function pickCar(px, py) { // 从车顶高度往下找，找不到就取最近的，手指粗也点得中
+  let best = null, bd = .42;
+  for (const y of [.7, .35, 0]) { const w = onPlane(px, py, y); for (const c of stage.cars) { if (c.hidden || c.gone && !c.free) continue; const dx = w.x - c.x, dz = w.z - c.z, s = Math.sin(c.yaw), k = Math.cos(c.yaw), u = Math.abs(dx * k - dz * s) - c.L / 2 * c.scale, v = Math.abs(dx * s + dz * k) - (c.m.wide ? .9 : .4) * c.scale, d = Math.hypot(Math.max(0, u), Math.max(0, v)) + (.7 - y) * .15; if (d < bd) { bd = d; best = c; } } }
+  return best;
+}
+function pickProp(px, py) { let best = null, bd = 1; for (const p of stage.props) { const a = toScreen(p.x, p.y + p.h * .5, p.z), b = toScreen(p.x, p.y + p.h, p.z), r = Math.max(42, Math.hypot(b.x - a.x, b.y - a.y) * 1.15), d = Math.hypot(px - a.x, py - a.y) / r; if (d < bd) { bd = d; best = p; } } return best; }
+function pokeProp(p) {
+  p.v -= 3.2; p.vl += (Math.random() < .5 ? -1 : 1) * (p.tap === 'tree' ? 1.5 : .3); (sound[p.tap] || sound.pop)();
+  if (p.busy) return;
+  if (p.tap === 'tree') { p.busy = .8; for (let i = 0; i < 5; i++) puff(p.x + (Math.random() - .5) * .7, p.y + p.h * .8, p.z + .3, { vx: (Math.random() - .5) * 1.5, vz: Math.random(), vy: 1 + Math.random(), g: 4, s: .05, life: 1.1, grow: 0, c: G ? pickOne(G.T.leaf) : '#5f9488' }); const b = stage.props.find(q => q.tap === 'bird' && Math.hypot(q.x - p.x, q.z - p.z) < .1); if (b) later(.12, () => pokeProp(b)); }
+  else if (p.tap === 'bird') { p.busy = 4; p.fly = true; const [hx, hy, hz] = p.home || [p.x, p.y, p.z], a0 = Math.random() * TAU; tween(3.6, k => { const q = k, a = a0 + q * TAU * 1.5, r = Math.sin(q * Math.PI) * 3; p.m.position.set(hx + Math.cos(a) * r - Math.cos(a0) * r * .2, hy + Math.sin(q * Math.PI) * 1.8, hz + Math.sin(a) * r * .7); p.m.rotation.y = -a - Math.PI / 2; p.m.scale.y = p.s * (1 + Math.sin(k * 160) * .12); }, () => { p.fly = false; p.m.position.set(hx, hy, hz); p.m.rotation.y = -1.2; }); }
+  else if (p.tap === 'balloon') { p.busy = 5; tween(5, k => { p.jy = Math.sin(k * Math.PI) ** 2 * 2.2; p.vy = 0; }, () => { p.jy = 0; }); }
+  else if (p.tap === 'house') { p.busy = .5; for (let i = 0; i < 3; i++) later(i * .14, () => puff(p.x - .3 * p.s, p.y + p.h * 1.02, p.z + .1, { s: .09, life: 1.3 })); }
+  else if (p.tap !== 'pop' || Math.random() < .7) p.vy = 2.6;
+}
+function press(e) {
+  const x = e.clientX, y = e.clientY; if (!stage || mode === 'levels') return;
+  hint.stop(); if (G) { G.idle = 0; G.stage = G.stage === 9 ? 9 : 0; G.touched = true; }
+  const w = onPlane(x, y, .4);
+  const car = pickCar(x, y);
+  if (car) {
+    car.squish(1); car.blinkNow(.2); sound.squish(.9);
+    const canDrag = mode === 'play' && G.ready && !G.solved && car.c && !car.gone && car.ptr === null;
+    active.set(e.pointerId, { car, x, y, t: performance.now(), moved: 0, drag: canDrag, off: canDrag ? axisPos(car, x, y) - car.p : 0 });
+    if (canDrag) { if (!G.before) G.before = positions(); car.ptr = e.pointerId; car.dragged = true; car.start = car.p; car.over = 0; car.hit = 0; }
+    return;
+  }
+  const p = pickProp(x, y); if (p) { active.set(e.pointerId, { prop: p }); return pokeProp(p); }
+  active.set(e.pointerId, {}); const h = onPlane(x, y, .02); if (Math.abs(h.x) < 14 && Math.abs(h.z) < 14) { addThumb(h.x, G && Math.abs(h.x) < G.P.w / 2 && Math.abs(h.z) < G.P.h / 2 ? .03 : -.04, h.z);  } Kit.tone({ freq: 230 + Math.random() * 160, to: 380, d: .07, v: .13 });
+}
+function move(e) {
+  const a = active.get(e.pointerId); if (!a) return; 
+  a.moved = Math.max(a.moved || 0, Math.hypot(e.clientX - a.x, e.clientY - a.y)); if (!a.drag) return;
+  const car = a.car; if (car.gone || car.ptr !== e.pointerId) return;
+  const want = axisPos(car, e.clientX, e.clientY) - a.off, L = limits(car), out = gateOpen(car), lo = out && car.c.gate < 0 ? L.lo - 3 : L.lo, hi = out && car.c.gate > 0 ? L.hi + 3 : L.hi, p = clamp(want, lo, hi), ov = want - p;
+  car.p = p; car.over = Math.sign(ov) * .26 * Math.tanh(Math.abs(ov) * 1.1);
+  if (out && (car.c.gate > 0 ? p > car.c.max + .3 : p < -.3)) return driveOut(car);
+  if (Math.abs(ov) > .1 && !car.hit) { car.hit = 1; bump(car, ov > 0 ? L.hiBy : L.loBy, Math.sign(ov)); } else if (Math.abs(ov) < .03) car.hit = 0;
+}
+function bump(car, by, dir) {
+  const k = clamp(Math.abs(car.vv) / 9, .35, 1); sound.boing(k); car.blinkNow(.25); if (car.p === car.start) G.bumps++;
+  const c = car.c, tip = (dir > 0 ? c.len : 0) + car.p - (c.v ? G.P.h : G.P.w) / 2; crumbs(c.v ? car.x : tip, .3, c.v ? tip : car.z, car.m.tint, 5);
+  if (by && by !== 'wall') { by.push = dir * .07 * k; by.pushV = c.v; by.vsh += (by.c.v === c.v ? dir * by.dirSign * 2.4 : 0); by.squish(.8 * k); by.shake = Math.max(by.shake, .18); by.blinkNow(.3); if (G.bumps % 3 === 2) later(.12, () => by.honk(.5)); }
+  else if (c.gate && dir === c.gate && G.P.type === 'order' && !myTurn(car)) { const first = G.cars.find(q => q.c.turn === G.exits); first?.hop(1); say(['一号', '二号', '三号'][G.exits] + '车先走哦！'); }
+}
+function release(e) {
+  const a = active.get(e.pointerId); if (!a) return; active.delete(e.pointerId);
+  const car = a.car; if (!car) return; const tap = a.moved < 12 && performance.now() - a.t < 450;
+  if (a.drag && car.ptr === e.pointerId) {
+    car.ptr = null; car.dragged = false; car.over = 0;
+    if (!car.gone) { const L = limits(car), d = car.p - car.start, to = clamp(Math.round(car.p + Math.sign(d) * .24), L.lo, L.hi), easy = tap && (G.L.n <= 3 || G.wrong >= 3) && G.plan?.path[0], to2 = easy && easy.to !== OUT && G.cars[easy.i] === car ? easy.to : to, moved = to2 !== car.start; car.p = to2; /* 前几关点一下该动的车，它自己就让开 */ if (moved) { sound.settle(); car.vsq += 2; } if (![...active.values()].some(q => q.drag && !q.car.gone)) settle(); }
+  }
+  if (tap && !car.gone) { if (mode === 'play' && !G.solved && gateOpen(car)) return driveOut(car); car.honk(); car.hop(.8); if (mode === 'shelf') spinCar(car); }
+  else if (tap && car.free) { car.honk(); car.hop(1); }
+}
+const view = $('view');
+view.addEventListener('pointerdown', e => { try { view.setPointerCapture(e.pointerId); } catch {} press(e); }); view.addEventListener('pointermove', move); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) view.addEventListener(t, release);
+addEventListener('blur', () => { for (const id of [...active.keys()]) release({ pointerId: id }); });
+function spinCar(car) { const y0 = car.yaw; tween(.8, k => { car.yaw = y0 + smooth(k) * TAU; }, () => car.yaw = y0); }
+
+// ───────────────────────── 出发、过关 ─────────────────────────
+function driveOut(car) {
+  if (car.gone) return; const g = G.gates.find(q => q.car === car.c), [dx, dz] = [g.dx, g.dz], P = G.P;
+  if (car.ptr !== null) { const a = active.get(car.ptr); if (a) a.drag = false; car.ptr = null; }
+  car.gone = car.free = true; car.dragged = false; car.over = 0; car.tsh = 0; car.tsq = 1; car.shift = 0; G.exits++; G.moves++; G.history = []; G.before = [...active.values()].some(q => q.drag) ? positions() : null; g.want = 1; hint.stop();
+  const x0 = car.x, z0 = car.z, half = (dx ? P.w : P.h) / 2, last = isSolved(P, positions()), from = dx ? x0 * dx : z0 * dz;
+  car.honk(); Kit.sfx.whoosh(); refreshHud();
+  if (P.type === 'plane') { win(); return takeOff(car, dx, dz, x0, z0, from, half); }
+  const stop = last ? half + (portrait() && dx ? 2.0 : 2.7) : half + 14, T = last ? 1.15 : 1.9, step = (d, k) => { const o = car.x + car.z; car.x = dx ? d * dx : x0; car.z = dz ? d * dz : z0; car.roll0 += Math.abs(car.x + car.z - o); };
+  let puffT = 0; tween(T, k => { const q = last ? 1 - (1 - k) ** 2.2 : k * k * .6 + k * .4; step(lerp(from, stop, q)); car.pitch = last ? Math.sin(Math.min(1, k * 2.4) * Math.PI) * .09 - (k > .7 ? Math.sin((k - .7) / .3 * Math.PI) * .05 : 0) : .03; if ((puffT += 1) % 4 === 0 && k < .8) puff(car.x - dx * .9, .1, car.z - dz * .9, { s: .06, life: .7, vx: -dx * .5, vz: -dz * .5, vy: .3 }); }, () => { car.pitch = 0; if (!last) { car.hidden = true; if (car.badge) car.badge.visible = false; } else cheer(car); });
+  if (last) win(car, dx ? dx * stop : x0, dz ? dz * stop : z0); else { const nx = G.exits + 1; Kit.sfx.ding(); later(.25, () => { say(`${'一二三'[nx - 2]}号车出发！${'一二三'[nx - 1]}号车，该你啦！`); G.cars.find(c => c.c.turn === G.exits)?.hop(1.2); updateGates(); }); plan(); G.lastDist = null; }
+}
+function cheer(car) { // 停在路上蹦跶转圈
+  car.joy = 1; const y0 = car.yaw; car.hop(1.5); tween(.75, k => { car.yaw = y0 + smooth(k) * TAU; }, () => { car.yaw = y0; }); const loop = () => { if (mode !== 'play' || !G.solved) return; car.hop(.8 + Math.random() * .4); later(.75 + Math.random() * .5, loop); }; later(1.1, loop);
+}
+function takeOff(car, dx, dz, x0, z0, from, half) {
+  car.spinV = 26; sound.zoom(); const R = Math.max(G.P.w, G.P.h) / 2 + .7, run = 3.6; car.noBlob = false;
+  tween(1.5, k => { const d = lerp(from, half + run, k * k); car.x = dx ? d * dx : x0; car.z = dz ? d * dz : z0; car.pitch = clamp((k - .55) * 1.3, 0, .42); car.y = Math.max(0, k - .55) ** 2 * 9; car.vy = 0; if (Math.random() < .3) puff(car.x - dx, .3 + car.y, car.z - dz, { s: .06, life: .8 }); }, () => {
+    // 绕停车场盘旋，直到点下一关
+    const sx = car.x, sz = car.z, sy = car.y, yaw0 = car.yaw; let a = Math.atan2(car.z, car.x), t = 0; const dir = 1;
+    G.S.ticks.push(dt => { t += dt; a += dt * 1.05 * dir; const q = smooth(Math.min(1, t / 1.6)), tx = Math.cos(a) * R, tz = Math.sin(a) * R * .8; car.x = lerp(sx, tx, q); car.z = lerp(sz, tz, q); car.y = lerp(sy, 2.0 + Math.sin(beat * 2) * .15, q); car.vy = 0; const hy = -a - Math.PI / 2; car.yaw = yaw0 + Math.atan2(Math.sin(hy - yaw0), Math.cos(hy - yaw0)) * q; car.pitch = lerp(.42, .04, q); car.roll = .35 * q; if (Math.random() < dt * 5) puff(car.x + Math.sin(a) * .9, car.y + .5, car.z - Math.cos(a) * .7, { s: .06, life: 1.4, vy: .05 }); });
+  });
+}
+const petals = (x, y, n) => Kit.confetti(x, y, { n, colors: [C.red, '#fff7e8', G ? G.T.house[1] : C.ochre, C.ochre, G ? G.T.leaf[1] : C.sage] }); // 撒花也跟着这一关的配色
+function win(car, fx, fz) {
+  if (G.solved) return; G.solved = true; hint.stop(); const { P, i, isEndless, L } = G, t = P.type;
+  const perfect = G.moves <= L.n, before = unlocked(); let gift = null;
+  if (!isEndless) { done[i] = Math.max(done[i] || 0, perfect && L.n > 2 ? 2 : 1); Kit.store.set('parking.done', done); if (unlocked() > before) gift = SHELF[unlocked() - 1]; } else { endless++; Kit.store.set('parking.endless', endless); }
+  $('hud').classList.add('hide'); sound.fanfare(); let wait = 1.35;
+  G.cars.forEach((c, k) => { if (c.gone) return; c.joy = 1; const loop = () => { if (G.S !== stage) return; c.hop(.6 + Math.random() * .5); later(.7 + Math.random() * .9, loop); }; later(.15 + k * .07, loop); });
+  if (t === 'rail') { wait = 2.0; sound.bell(); later(.25, () => sound.toot()); for (const [k, tr] of G.trains.entries()) { later(k * .3, () => tween(.6, q => tr.v = q * 6.2)); G.S.ticks.push(() => { const end = P.w / 2 + 11; if (tr.x > end) tr.x = -P.w / 2 - 6; if (Math.random() < .12) puff(tr.x + .92, 1.3, tr.z, { s: .13, life: 1.4, vx: -.4 }); }); } }
+  if (t === 'plane') wait = 1.9;
+  if (car) { const v = portrait(), [dx, dz] = [Math.sign(fx) * (P.cars[car.idx].v ? 0 : 1), 0]; camSpeed = 2.6; G.close = true; Object.assign(camTo, { x: fx - dx * (v ? .4 : .8), y: .3, z: fz + .1, d: v ? 15 : 12.5, p: .62 }); if (t === 'ambulance') { sound.siren(); camTo.d += 1.5; } }
+  else { frameLevel(false, true); camSpeed = 1.8; }
+  later(.35, () => { petals(innerWidth / 2, innerHeight * .34, 80); });
+  later(.95, () => { petals(innerWidth * .2, innerHeight * .4, 34); petals(innerWidth * .8, innerHeight * .4, 34); });
+  later(.5, () => say(pickOne({ exit: ['太棒啦！小红车出发喽！', '哇，开出去啦！', '你真会指挥交通！', '嘀嘀！谢谢你！'], ambulance: ['救护车出发啦，谢谢你！', '你帮了大忙！'], home: ['大家都回家啦！', '颜色全对，真厉害！'], rail: ['呜——火车开过去啦！', '火车说谢谢你！'], order: ['一个接一个，全都出发啦！', '排队排得真好！'], plane: ['起飞喽！飞得好高呀！', '小飞机谢谢你！'] }[t])));
+  later(wait, () => showWin(perfect && L.n > 2, gift));
+}
+function showWin(crown, gift) {
+  const s = $('win').querySelector('.stars'); const star = () => { const m = new Image(); m.src = thumb('star', [], 384); return m; }; s.replaceChildren(star()); if (crown) s.append(star()); /* 步数最少再送一颗 */ Kit.sfx.ding(); $('win').classList.remove('hide');
+  $('toShelf').classList.toggle('hide', !unlocked());
+  if (gift) { G.gift = gift; }
+}
+function goNext() {
+  const go = () => { if (G.isEndless) startEndless(); else if (G.i + 1 < LEVELS.length) start(G.i + 1); else startEndless(); };
+  if (G.gift) { const g = G.gift; G.gift = null; $('win').classList.add('hide'); $('gift').querySelector('img').src = thumb(g, [], 640); const im = $('gift').querySelector('img'); im.style.animation = 'none'; im.offsetWidth; im.style.animation = ''; $('gift').classList.remove('hide'); sound.fanfare(); petals(innerWidth / 2, innerHeight * .4, 90); say('哇，一辆新车！放到架子上吧！'); $('giftOk').onact = go; return; }
+  go();
+}
+function startEndless() { // 难度随通过的数量慢慢涨，在附近随机挑
+  const n = ENDLESS.length, c = Math.min(n - 1, Math.floor(endless * 1.4)), i = clamp(c + (Math.random() * 14 - 5 | 0), 0, n - 1); wipe(() => { showGame(); loadLevel(i, true); });
+}
+function start(i) { wipe(() => { showGame(); loadLevel(i, false); }); }
+function showGame() { mode = 'play'; for (const id of ['title', 'win', 'levels', 'gift', 'shelfUi']) $(id).classList.add('hide'); $('hud').classList.remove('hide'); active.clear(); }
+
+// 转场：一张圆纸盖过来，再收走
+let wiping = false;
+function wipe(mid) {
+  if (wiping) return; wiping = true; const el = $('wipe'), big = Math.hypot(innerWidth, innerHeight) / 96; el.style.background = G && mode === 'play' ? mix(G.T.sky, '#fff7e8', .35) : '#f6e3cc'; Kit.noise({ d: .35, v: .08, freq: 400, to: 1400 });
+  el.animate([{ transform: 'scale(0)' }, { transform: `scale(${big})` }], { duration: 340, easing: 'cubic-bezier(.5,0,.6,1)', fill: 'forwards' }).onfinish = () => {
+    try { mid(); } finally { requestAnimationFrame(() => requestAnimationFrame(() => { el.animate([{ transform: `scale(${big})`, opacity: 1 }, { transform: `scale(${big})`, opacity: 0 }], { duration: 420, easing: 'ease-out', fill: 'forwards' }).onfinish = () => { el.animate([{ transform: 'scale(0)', opacity: 1 }], { duration: 1, fill: 'forwards' }); wiping = false; }; })); }
+  };
+}
+function undo() { if (!G.history.length || G.solved || active.size) return; const s = G.history.pop(); G.cars.forEach((c, i) => { if (s[i] !== OUT && c.p !== s[i]) { c.p = s[i]; } }); G.moves = Math.max(0, G.moves - 1); G.idle = 0; Kit.tone({ freq: 620, to: 340, d: .16, v: .16 }); updateGates(true); homeCheck(); refreshHud(); G.lastDist = null; plan(); }
+function reset() { if (G.solved) return; loadLevel(G.i, G.isEndless); Kit.sfx.whoosh(); }
+function refreshHud() { $('bUndo').classList.toggle('dim', !G.history.length); }
+
+// ───────────────────────── 开始画面、展示架 ─────────────────────────
+function titleStage() {
+  if (stage) stage.dispose(); tweens = []; G = null; mode = 'title'; const S = stage = new Stage(), T = THEMES[0], y = -.07; scene.add(S.root); setLight(T, { sun: [-8, 7.4, 5.5], fog: [14, 58], gobo: [-1.5, 1.2, 11, .6] }); ground(S, T, y);
+  const b = new Clay(.004, .06); b.box(0, -.09, 1.1, 90, .16, 2.5, .05, mix(T.lot, T.land, .16), { m: 14 }); two(s => b.box(0, -.02, 1.1 + 1.27 * s, 90, .12, .1, .035, T.kerb, { m: 14 })); for (let i = -14; i < 15; i++) b.box(i * 1.7, -.008, 1.95, .75, .02, .06, .008, T.kerb, { k: 2 });
+  b.box(.55, -.09, -2.0, 8.7, .16, 3.0, .05, mix(T.lot, T.land, .3), { m: 6 }); for (let i = 0; i < 7; i++) b.box(-2.55 + i * 1.25, -.008, -2.0, .05, .02, 2.3, .008, T.kerb, { k: 2 }); S.mesh(b, .5);
+  // 远山和一轮大太阳，一层比一层淡
+  const hill = new Clay(.12, 0, .06); for (const [x, z, r, h, k] of [[-10, -15, 8, 1.7, .5], [9, -17, 10, 2.1, .42], [21, -20, 9, 2.6, .3], [-24, -24, 13, 3.4, .22], [1, -30, 17, 3.7, .12]]) hill.ball(x, y - .2, z, r, h, r * .5, mix(T.land, '#b9808e', k), { n: 64 }); S.mesh(hill, .03, { cast: false });
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(4.6, 64), new THREE.MeshBasicMaterial({ color: '#fff0d6', fog: false })); disc.position.set(9, 5.2, -46); disc.scale.setScalar(1.1); S.root.add(disc);
+  const put = (k, p, x, z, yaw, s = 1) => { const c = S.car(k, p); Object.assign(c, { x, z, yaw, scale: s, free: true }); return c; }, d = -Math.PI / 2;
+  const hero = put('hero', [], 0, 1.05, -.62, 1.3); put('camper', [C.sage], -1.93, -1.95, d); put('cabrio', [C.mist], 1.82, -2.0, d); put('jeep', [C.sandy], 3.07, -1.95, d);
+  const pl = put('plane', [C.red], 0, 0, 0, .8); pl.noBlob = true; let a = 2.3; S.ticks.push(dt => { a += dt * .22; pl.spin += dt * 24; pl.x = Math.cos(a) * 6; pl.z = -8.5 + Math.sin(a) * 2.4; pl.y = 3.3 + Math.sin(beat * .9) * .12; pl.vy = 0; pl.yaw = -a - Math.PI / 2; pl.roll = .22; });
+  const hs = { c: T.house[0], f: T.house[1], y }; for (const [k, x, z, o] of [['house', -4.6, -3.6, { ...hs, ry: .5, s: 1.15 }], ['tower', -6.3, -4.4, { ...hs, ry: .5, s: 1.15 }], ['cypress', -3.1, -4.4, { c: T.leaf[0], s: 1.15 }], ['tree', -5.6, -1.5, { c: T.leaf[1], s: 1.05 }], ['cypress', -7.4, -2.8, { c: T.leaf[0] }], ['tree', 6.2, -3.6, { c: T.leaf[0], s: 1.2 }], ['cypress', 5.1, -4.5, { c: T.leaf[1], s: 1.2 }], ['cypress', 7.4, -2.4, { c: T.leaf[0], s: .95 }], ['sheep', -3.4, -1.3, { ry: -.5 }], ['shrub', 5.7, -1.0, { c: T.leaf[1] }], ['tree', 9, -7, { c: T.leaf[1] }]]) S.prop(k, x, z, { y, ...o });
+  const bl = S.prop('balloon', -5.4, -13, { y: 2.7, c: T.house[1], s: 1 }); bl.float = 1;
+  S.ticks.push(dt => { if (Math.random() < dt * .3) hero.hop(.45); if (Math.random() < dt * .35) pickOne(S.cars).blinkNow(.25); });
+  frameTitle(); Object.assign(cam, camTo, { d: camTo.d * 1.16 }); camSpeed = 1.1;
+}
+function frameTitle() { const v = portrait(), H = innerHeight; fit(v ? [[-1.5, 0, 2], [1.5, 0, 2], [-1.5, 1.1, 0], [1.5, 1.1, 0]] : [[-2.7, 0, 2.2], [2.7, 0, 2.2], [-2.7, 1.3, -.4], [2.7, 1.3, -.4]], v ? { l: 10, r: 10, t: H * .42, b: H * .3 } : { l: 60, r: 60, t: H * .4, b: H * .245 }, .17); }
+function shelfStage() { // 收藏墙：一格一辆，没拿到的是没上色的泥坯
+  if (stage) stage.dispose(); tweens = []; bits.length = 0; G = null; const S = stage = new Stage(), v = portrait(), cols = v ? 3 : 4, rows = v ? 4 : 3, sx = 2.7, sy = 1.95, w = cols * sx, h = rows * sy, b = new Clay(.006, .05), T = THEMES[0]; scene.add(S.root);
+  setLight(T, { sun: [-6, 7, 9], gobo: [0, 0, 1, 0] }); LIGHT.uGoboK.value = 0;
+  b.put(new THREE.PlaneGeometry(60, 50), '#ecbda0', 0, h / 2, -1.35); for (let r = 0; r < rows; r++) { b.box(0, r * sy - .06, -.15, w + .1, .12, 2.1, .03, '#f8e7d0', { m: 6 }); } two(s => b.box(s * (w / 2 + .07), h / 2 - .08, -.15, .12, h + .1, 2.1, .03, '#f8e7d0', { m: 6 })); b.box(0, h - .06, -.15, w + .26, .12, 2.1, .03, '#f8e7d0', { m: 6 }); b.box(0, h / 2 - .1, -1.25, w, h, .1, .02, '#d99a80', { m: 7 }); S.mesh(b, .4);
+  SHELF.forEach((k, i) => { const r = i / cols | 0, c = i % cols, car = S.car(k, []), big = car.m.len === 3, y = (rows - 1 - r) * sy; Object.assign(car, { x: (c - (cols - 1) / 2) * sx, z: 0, yaw: -.62, scale: big ? .86 : car.m.wide ? .92 : 1.08, free: true, lift: y, floor: y }); if (i >= unlocked()) { car.raw = true; car.mesh.material = rawMat; car.m = { ...car.m, wheels: [] }; car.honk = () => { sound.squish(); say('再过几关，它就来啦！'); }; } });
+  S.shelf = [w, h]; S.cols = cols; frameShelf(); Object.assign(cam, camTo); mode = 'shelf';
+}
+function frameShelf() { const [w, h] = stage.shelf, v = portrait(); fit([[-w / 2 - .1, 0, .9], [w / 2 + .1, 0, .9], [-w / 2 - .1, h, .9], [w / 2 + .1, h, .9]], v ? { l: 14, r: 14, t: 104, b: 130 } : { l: 110, r: 70, t: 60, b: 60 }, .14); }
+function openShelf() { wipe(() => { for (const id of ['title', 'win', 'levels', 'gift', 'hud']) $(id).classList.add('hide'); shelfStage(); $('shelfUi').classList.remove('hide'); }); say(unlocked() ? '这些都是你的收藏！' : '过关就能得到新车哦！'); }
+MODELS.star = { make(b) { // 倒角抛光的铜星
+  const sh = new THREE.Shape(), n = 10; for (let i = 0; i < n; i++) { const a = i * Math.PI / 5 + Math.PI / 2, r = i % 2 ? .33 : .66; sh[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); } sh.closePath();
+  b.put(new THREE.ExtrudeGeometry(sh, { depth: .1, bevelEnabled: true, bevelThickness: .1, bevelSize: .09, bevelSegments: 5, steps: 1 }), '#f3bd4e', 0, .62, -.05, { g: .55, me: .08, ry: Math.PI / 2 }); return { lamps: null, wheels: [], top: 1 }; } };
+
+// 把车渲染成小图：选关、解锁、星星用
+const thumbs2d = {};
+function thumb(kind, paint, size = 200) {
+  const key = kind + paint + size; if (thumbs2d[key]) return thumbs2d[key];
+  const old = stage, S = new Stage(), keep = { bg: scene.background, fog: scene.fog, pr: renderer.getPixelRatio(), p: camera.position.clone(), q: camera.quaternion.clone(), a: camera.aspect, sun: sun.position.clone(), sc: sun.color.clone(), si: sun.intensity, dusk, lo: LIGHT.uLow.value.clone(), hi: LIGHT.uTop.value.clone(), am: LIGHT.uAmb.value.clone(), gk: LIGHT.uGoboK.value, sl: LIGHT.uSlope.value.clone(), bl: blobMat.color.clone(), hm: hemi.intensity };
+  if (old) old.root.visible = false; scene.add(S.root); setLight({ ...THEMES[0], low: '#ffffff', top: '#ffffff' }, { sun: [-3, 9, 7], power: 3.5 }); LIGHT.uGoboK.value = 0; blobMat.color.set('#7d4f4a'); scene.background = null; scene.fog = null; dusk = 0;
+  const car = S.car(kind, paint), star = kind === 'star', big = car.m.len === 3; car.yaw = star ? -Math.PI / 2 - .3 : -.72; car.ph = 0; car.noBlob = star;
+  camera.aspect = 1; camera.updateProjectionMatrix(); poseCam(camera, { x: 0, y: star ? .62 : kind === 'rocket' ? .75 : .42, z: 0, d: star ? 4.4 : big ? 6.7 : car.m.wide ? 5.8 : 4.7, p: star ? .1 : .5, a: 0 }); for (const m of POOLS) m.count = 0; car.draw(); for (const m of POOLS) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  renderer.setPixelRatio(1); renderer.setSize(size, size, false); LIGHT.uRes.value.set(size, size); renderer.setClearColor(0, 0); renderer.render(scene, camera);
+  const cv = document.createElement('canvas'); cv.width = cv.height = size; cv.getContext('2d').drawImage(renderer.domElement, 0, 0);
+  S.dispose(); scene.background = keep.bg; scene.fog = keep.fog; if (old) old.root.visible = true; camera.aspect = keep.a; camera.updateProjectionMatrix(); camera.position.copy(keep.p); camera.quaternion.copy(keep.q); camera.updateMatrixWorld();
+  sun.position.copy(keep.sun); sun.color.copy(keep.sc); sun.intensity = keep.si; dusk = keep.dusk; LIGHT.uLow.value.copy(keep.lo); LIGHT.uTop.value.copy(keep.hi); LIGHT.uAmb.value.copy(keep.am); LIGHT.uGoboK.value = keep.gk; LIGHT.uSlope.value.copy(keep.sl); blobMat.color.copy(keep.bl); hemi.intensity = keep.hm;
+  renderer.setPixelRatio(keep.pr); renderer.setSize(innerWidth, innerHeight, false); renderer.getDrawingBufferSize(LIGHT.uRes.value);
+  return thumbs2d[key] = cv.toDataURL();
+}
+
+// ───────────────────────── 按钮与细线图标 ─────────────────────────
+const svg = (d, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}">${d}</svg>`, STAR = '<path d="M12 2.6l2.8 6 6.5.8-4.8 4.500 1.300 6.500L12 17.200l-5.800 3.200 1.300-6.500L2.700 9.400l6.500-.8z"/>';
+const ICON = {
+  play: svg('<path d="M7 4.500v15l12-7.500z"/>'), next: svg('<path d="M4 12h16M13 5l7 7-7 7"/>'), back: svg('<path d="M15 5l-7 7 7 7"/>'), ok: svg('<path d="M4.500 12.500l5 5 10-11"/>'),
+  levels: svg('<rect x="4" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.800"/>'),
+  undo: svg('<path d="M8.500 4.500L4 9l4.500 4.500M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>'), reset: svg('<path d="M19.500 12a7.500 7.500 0 1 1-2.400-5.500M19.500 3.500v4h-4"/>'), hint: svg('<path d="M9 17.500h6M10 20.500h4M8.800 14.500a6 6 0 1 1 6.400 0v0H8.800z"/>'),
+  shelf: svg('<path d="M3 10.500h18M3 19.500h18M6 7.500l1.200-2.500h4L12.500 7.500M5 7.500h9M11 16.500l1.200-2.500h4l1.300 2.500M10 16.500h9"/>'), endless: svg('<path d="M12 12c-2-3-3.500-4-5.300-4a4 4 0 0 0 0 8c1.800 0 3.300-1 5.300-4s3.500-4 5.300-4a4 4 0 0 1 0 8c-1.800 0-3.300-1-5.300-4z"/>'),
+  hand: '<svg viewBox="0 0 24 24"><path d="M9.300 1.800c1 0 1.700.8 1.700 1.800v6.200c.3-.6 1-.9 1.600-.8.700.1 1.200.6 1.300 1.200.3-.4.900-.6 1.500-.5.700.1 1.200.6 1.300 1.300.3-.3.800-.4 1.300-.3.900.2 1.400.9 1.400 1.800v3.700c0 3.600-2.400 6-5.900 6-2.600 0-4.300-1-5.700-3.200l-3.400-5.200c-.5-.8-.3-1.700.4-2.200.7-.4 1.600-.3 2.200.4l.6.800V3.600c0-1 .7-1.800 1.700-1.800z"/></svg>',
+  home: svg('<path d="M4 11.500L12 5l8 6.500M6.500 10v9h11v-9"/>', 'mark'), order: svg('<path d="M4.500 8l2-1.500v11M12 9c.3-1.600 1.500-2.500 3-2.500s3 1 3 2.700c0 2.300-3.500 4.300-6 8.300h6.300"/>', 'mark'),
+};
+function button(id, icon, fn) { // 按下立刻有反应，抬起时执行；每根手指各算各的
+  const el = $(id) || id; if (icon) el.insertAdjacentHTML('afterbegin', icon); let pid = null; el.onact = fn;
+  el.addEventListener('pointerdown', e => { e.stopPropagation(); if (pid !== null) return; pid = e.pointerId; try { el.setPointerCapture(pid); } catch {} el.classList.add('down'); Kit.sfx.tap(); });
+  const up = ok => e => { if (e.pointerId !== pid) return; pid = null; el.classList.remove('down'); const r = el.getBoundingClientRect(); if (ok && !wiping && e.clientX > r.left - 30 && e.clientX < r.right + 30 && e.clientY > r.top - 30 && e.clientY < r.bottom + 30) el.onact(); };
+  el.addEventListener('pointerup', up(true)); el.addEventListener('pointercancel', up(false));
+}
+function openLevels() { wipe(() => { for (const id of ['title', 'win', 'hud', 'gift', 'shelfUi']) $(id).classList.add('hide'); buildLevels(); $('levels').classList.remove('hide'); mode = 'levels'; hint.stop(); active.clear(); }); }
+const tiles = [];
+function buildLevels() {
+  if (!tiles.length) LEVELS.forEach((L, i) => {
+    const t = document.createElement('button'), T = THEMES[Math.floor(i / 8) % 6], pic = new Image(), b = document.createElement('b'); t.className = 'tile'; t.style.setProperty('--bg', T.tile); t.setAttribute('aria-label', '第' + (i + 1) + '关');
+    pic.src = L.t === 'plane' ? thumb('plane', [C.red]) : L.t === 'rail' ? thumb('loco', [C.moss]) : L.t === 'ambulance' ? thumb('ambulance', []) : L.t === 'home' ? thumb('plain', ['#2a628f']) : L.t === 'order' ? thumb('plain', [C.ochre]) : thumb('hero', []);
+    b.textContent = i + 1; t.append(pic, b); if (L.t === 'home' || L.t === 'order') t.insertAdjacentHTML('beforeend', ICON[L.t]); button(t, null, () => start(i)); tiles.push(t); $('grid').append(t);
+  });
+  const nextUp = LEVELS.findIndex((_, i) => !done[i]);
+  tiles.forEach((t, i) => { t.querySelector('i')?.remove(); if (done[i]) { const s = document.createElement('i'); s.innerHTML = svg(STAR).repeat(done[i]); t.append(s); } t.classList.toggle('now', i === nextUp); });
+}
+function closeLevels() { wipe(() => { $('levels').classList.add('hide'); if (G && !G.solved && stage === G.S) { mode = 'play'; $('hud').classList.remove('hide'); } else { showGame(); loadLevel(clamp(lastLevel, 0, LEVELS.length - 1)); } }); }
+
+// ───────────────────────── 主循环 ─────────────────────────
+let slow = 0, ratio = Math.min(devicePixelRatio || 1, 2), frames = 0;
+function resize() {
+  renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); renderer.getDrawingBufferSize(LIGHT.uRes.value); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  if (mode === 'title') frameTitle(); else if (mode === 'shelf') { if (stage.cols !== (portrait() ? 3 : 4)) shelfStage(); else frameShelf(); } else if (G && !G.solved) frameLevel();
+  else if (G) { if (G.close) camTo.d = portrait() ? 15 : 12.5; else frameLevel(false, true); }
+}
+addEventListener('resize', resize);
+function frame(dt, total) {
+  now = beat = total; if (!stage || mode === 'levels') return;
+  stepTweens(dt); stage.step(dt);
+  const k = 1 - Math.exp(-dt * camSpeed); for (const q in cam) cam[q] += (camTo[q] - cam[q]) * k; poseCam(camera, cam);
+  LIGHT.uGoboAt.value.w = Math.sin(total * .5) * .018 + Math.sin(total * 1.3) * .006;
+  for (const m of POOLS) m.count = 0;
+  stage.draw();
+  for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; if (b.t > b.life) { bits[i] = bits[bits.length - 1]; bits.pop(); continue; } b.vy -= b.g * dt; b.x += b.vx * dt; b.y = Math.max(b.y + b.vy * dt, b.g ? .02 : -9); b.z += b.vz * dt; const q = b.t / b.life, s = b.s * (b.grow ? (1 + q * b.grow) * Math.min(1, (1 - q) * 2.5) * Math.min(1, q * 8) : 1 - q * q * .8); _m.makeScale(s, s, s).setPosition(b.x, b.y, b.z); bitsMesh.setMatrixAt(bitsMesh.count, _m); bitsMesh.setColorAt(bitsMesh.count++, b.c); }
+  for (const t of thumbList) { t.t += dt; const q = t.t / .8; if (q >= 1) continue; const s = .3 + 1.1 * (1 - (1 - q) ** 3); _m.makeScale(s, 1, s).setPosition(t.x, t.y + .02, t.z); rings.setMatrixAt(rings.count, _m); rings.setColorAt(rings.count++, _c.set('#fff3dc').multiplyScalar((1 - q) * .8)); }
+  for (const m of POOLS) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  renderer.render(scene, camera);
+  if (++frames > 60) { slow = lerp(slow, dt, .03); if (slow > .024 && ratio > 1) { ratio = Math.max(1, ratio - .25); slow = .016; frames = 0; resize(); } } // 太慢就降一点清晰度，保住跟手
+}
+
+// 启动
+titleStage(); resize(); Object.assign(cam, camTo, { d: camTo.d * 1.14 }); $('hand').innerHTML = ICON.hand;
+button('play', ICON.play, () => { music.start(); const n = LEVELS.findIndex((_, i) => !done[i]); if (n < 0) startEndless(); else start(n); });
+button('bLevels', ICON.levels, openLevels); button('bHint', ICON.hint, () => { if (G.ready) { G.idle = 0; hint.stop(); hint.show(); } }); button('bUndo', ICON.undo, undo); button('bReset', ICON.reset, reset);
+button('next', ICON.next, goNext); button('again', ICON.reset, () => { if (G.gift) return goNext(); G.isEndless ? wipe(() => { showGame(); loadLevel(G.i, true); }) : start(G.i); }); button('toShelf', ICON.shelf, () => { G.gift = null; openShelf(); }); button('giftOk', ICON.ok, () => {});
+button('back', ICON.back, openLevels); button('lBack', ICON.back, closeLevels); button('lEndless', ICON.endless, startEndless); button('lShelf', ICON.shelf, openShelf);
+Kit.loop(frame);
+
+window.__test = {
+  get mode() { return mode; }, get level() { return G?.i; }, get endless() { return !!G?.isEndless; }, get solved() { return !!G?.solved; }, get ready() { return !!G?.ready && !wiping; }, get moves() { return G?.moves; }, get dist() { return G?.plan?.dist; }, get positions() { return G && positions(); }, get count() { return LEVELS.length; }, get draws() { return renderer.info.render.calls; }, get tris() { return renderer.info.render.triangles; }, get ratio() { return ratio; }, get hinting() { return hint.on; },
+  cars: () => G.cars.map(c => ({ id: c.c.id, kind: c.kind, gone: c.gone, p: c.p, ...toScreen(c.x, .4, c.z) })),
+  // 下一步该怎么拖：从屏幕哪点到哪点
+  next() { if (!G?.plan?.path.length) return null; const h = hint.target(), c = h.car, d = h.to - c.p, a = toScreen(c.x, .35, c.z), b = toScreen(c.x + (c.c.v ? 0 : d), .35, c.z + (c.c.v ? d : 0)); return { id: c.c.id, a, b }; },
+  props: () => stage.props.map(p => ({ kind: p.kind, ...toScreen(p.x, p.y + p.h / 2, p.z) })),
+  goto(i, e) { showGame(); loadLevel(i, !!e); }, shelf() { $('title').classList.add('hide'); $('levels').classList.add('hide'); $('hud').classList.add('hide'); shelfStage(); $('shelfUi').classList.remove('hide'); }, setDone(n) { for (let i = 0; i < n; i++) done[i] = 1 + i % 2; }, thumb, MODELS, PAINT,
+};
+</script>
+</body>
+</html>

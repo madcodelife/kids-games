@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小小车站</title>
+<meta name="description" content="给 3 到 7 岁孩子玩的 8 款车、火车、飞机小游戏，适合 iPad 触控。">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="小小车站">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<meta name="claude:search" content="给 3 到 7 岁孩子玩的 8 款车、火车、飞机小游戏合集，适合 iPad 触控。首页是黄昏海面上的八座微缩小岛，点小岛就进入游戏：修铁路、洗车、城市开车、开高铁、开飞机、造车、挪车、画马路。">
+<style>
+:root{--ink:#2b3553}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#fbc9ae;font-family:"PingFang SC","Hiragino Sans GB",system-ui,sans-serif}
+#world{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#grain{position:absolute;inset:0;pointer-events:none;opacity:.8}
+h1{position:absolute;top:0;left:100px;right:100px;height:88px;margin:0;display:grid;place-items:center;font-size:24px;font-weight:500;letter-spacing:.42em;text-indent:.42em;pointer-events:none}
+.tag{position:absolute;transform:translate(-50%,-50%);border:0;background:none;padding:12px 18px;font-family:inherit;font-size:20px;line-height:1;font-weight:500;color:var(--ink);letter-spacing:.14em}
+#home{position:absolute;inset:0;background:linear-gradient(#b9b3e0 0,#e6bccb 32%,#fbc9ae 66%,#ffdcae 100%)}
+#stage{position:absolute;inset:0;background:#f3c3a6;display:none;z-index:5}
+#stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#veil{position:absolute;inset:0;z-index:7;background:#f6d8bd;opacity:0;pointer-events:none;transition:opacity .38s}
+#veil.on{opacity:1}
+.round{position:absolute;top:16px;width:56px;height:56px;border-radius:50%;border:0;background:#fff8f0a6;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 4px 18px #4a3f7530;padding:0;z-index:8;display:grid;place-items:center;touch-action:none;color:var(--ink)}
+.round svg{width:24px;height:24px;position:relative}
+#back{left:16px;display:none}
+#back::before{content:"";position:absolute;inset:-3px;border-radius:50%;background:conic-gradient(#d8674f var(--p,0%),transparent 0);-webkit-mask:radial-gradient(circle,transparent 27px,#000 28px);mask:radial-gradient(circle,transparent 27px,#000 28px)}
+#full{left:16px}#mute{right:16px}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px;border-radius:14px}.round:focus-visible{border-radius:50%}
+</style>
+</head>
+<body>
+<main id="home"><canvas id="world" aria-hidden="true"></canvas><canvas id="grain" aria-hidden="true"></canvas><h1>小小车站</h1><nav id="tags"></nav></main>
+<div id="stage"></div>
+<div id="veil"></div>
+<button class="round" id="full" aria-label="全屏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+<button class="round" id="back" aria-label="按住回车站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 11 8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></button>
+<button class="round" id="mute" aria-label="声音开关"></button>
+<script src="three.min.js"></script>
+<script src="home.js"></script>
+<script src="kit.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const GAMES = [
+  ['rail', '修铁路', '#f0953b', '小火车修铁路'], ['wash', '洗车店', '#f26fa5', '泡泡洗车店'],
+  ['city', '小司机', '#2fb8a0', '小小城市司机'], ['train', '开高铁', '#e8453c', '高铁出发啦'],
+  ['plane', '小飞机', '#4a90e2', '云朵上的小飞机'], ['factory', '造汽车', '#ffb81f', '造车工厂'],
+  ['parking', '挪车车', '#9a78dc', '停车场大挪移'], ['doodle', '画马路', '#3d4f7c', '画条路，车就跑'],
+];
+const world = HomeScene($('world'), GAMES.map(g => g[0]), pos => {
+  $('tags').innerHTML = pos.map(p => `<button class="tag" data-id="${p.id}" aria-label="${GAMES.find(g => g[0] === p.id)[3]}" style="left:${p.at[0]}px;top:${p.at[1]}px">${GAMES.find(g => g[0] === p.id)[1]}</button>`).join('');
+});
+{ const c = $('grain'), x = c.getContext('2d'); c.width = c.height = 256; c.style.imageRendering = 'pixelated'; const d = x.createImageData(256, 256); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random(); d.data[i] = d.data[i + 1] = d.data[i + 2] = v > .5 ? 255 : 60; d.data[i + 3] = Math.random() * 20; } x.putImageData(d, 0, 0); const u = c.toDataURL(); const e = document.createElement('div'); e.id = 'grain'; e.style.background = `url(${u})`; c.replaceWith(e); }
+let playing = false;
+Kit.loop(dt => { if (!playing) world.render(dt); });
+
+const icon = () => $('mute').innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/>${Kit.muted ? '<path d="m16 9.500 5 5m0-5-5 5"/>' : '<path d="M15.500 9q2 3 0 6M18.300 6.500q3.800 5.500 0 11"/>'}</svg>`;
+icon();
+const tellMute = () => $('stage').firstChild?.contentWindow?.postMessage({ kidsgames: 'mute', value: Kit.muted }, '*');
+$('mute').onclick = () => { Kit.setMuted(!Kit.muted); icon(); tellMute(); Kit.sfx.pop(); };
+$('full').onclick = () => {
+  const d = document, r = d.documentElement, on = d.fullscreenElement || d.webkitFullscreenElement;
+  try { Promise.resolve(on ? (d.exitFullscreen || d.webkitExitFullscreen).call(d) : (r.requestFullscreen || r.webkitRequestFullscreen).call(r)).catch(() => {}); } catch {}
+};
+let busy = false;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function open(id) {
+  if (busy) return; busy = true;
+  const g = GAMES.find(x => x[0] === id);
+  world.hold(id); Kit.sfx.ding(); Kit.say(g[3]);
+  await wait(260); world.enter(id); await wait(420); $('veil').classList.add('on'); await wait(400);
+  const f = document.createElement('iframe');
+  f.allow = 'autoplay; fullscreen'; f.title = g[3];
+  const loaded = new Promise(r => f.onload = r);
+  f.src = `games/${id}.html`; playing = true;
+  $('stage').replaceChildren(f); $('stage').style.display = 'block';
+  await Promise.race([loaded, wait(6000)]); tellMute(); await wait(250);
+  $('home').style.visibility = 'hidden'; $('back').style.display = 'grid'; $('full').style.display = 'none';
+  $('veil').classList.remove('on'); busy = false;
+}
+async function close() {
+  if (busy) return; busy = true;
+  $('veil').classList.add('on'); Kit.sfx.whoosh(); await wait(420);
+  $('stage').replaceChildren(); $('stage').style.display = 'none';
+  $('home').style.visibility = ''; $('back').style.display = 'none'; $('full').style.display = '';
+  world.hold(null); world.home(); playing = false;
+  $('veil').classList.remove('on'); busy = false;
+}
+let downId = null, pid = null;
+$('home').addEventListener('pointerdown', e => {
+  if (pid !== null || busy) return;
+  downId = e.target.dataset.id || world.pick(e.clientX, e.clientY); pid = e.pointerId;
+  if (downId) { world.hold(downId); Kit.sfx.pop(); }
+});
+addEventListener('pointerup', e => { if (e.pointerId !== pid) return; pid = null; if (downId) open(downId); downId = null; });
+addEventListener('pointercancel', e => { if (e.pointerId === pid) { pid = null; downId = null; if (!busy) world.hold(null); } });
+$('tags').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.id) open(e.target.dataset.id); });
+// 回车站要按住 0.6 秒，免得孩子手掌误碰
+let held = 0, raf = 0;
+const b = $('back');
+const stop = () => { cancelAnimationFrame(raf); b.style.setProperty('--p', '0%'); };
+b.addEventListener('pointerdown', e => {
+  b.setPointerCapture(e.pointerId); held = performance.now(); Kit.sfx.tap();
+  const step = () => { const p = (performance.now() - held) / 600; b.style.setProperty('--p', Math.min(100, p * 100) + '%'); if (p >= 1) { stop(); close(); } else raf = requestAnimationFrame(step); };
+  cancelAnimationFrame(raf); step();
+});
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, stop);
+b.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.repeat) close(); });
+window.__launcher = { open, close, world };
+}
+</script>
+</body>
+</html>

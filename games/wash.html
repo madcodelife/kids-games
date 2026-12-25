@@ -1,0 +1,999 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>泡泡洗车店</title>
+<style>body{background:#24474b}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="../kit.js"></script>
+<script>
+'use strict';
+/* ========== 1. 小工具 ========== */
+const TAU = Math.PI * 2, R = Math.random;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = k => 1 - (1 - k) ** 3;
+const back = k => { const c = 1.9; k -= 1; return 1 + (c + 1) * k * k * k + c * k * k; };
+const pickOne = a => a[R() * a.length | 0];
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mixCache = new Map();
+function mix(a, b, k) {           // 混两个十六进制颜色
+  const key = a + b + k; let v = mixCache.get(key);
+  if (!v) { const A = hex(a), B = hex(b); v = '#' + A.map((x, i) => Math.round(lerp(x, B[i], k)).toString(16).padStart(2, '0')).join(''); mixCache.set(key, v); }
+  return v;
+}
+const solid = c => c === 'rainbow' ? '#c9825a' : c;
+const inkOf = c => mix(solid(c), '#12242a', .7);
+const pathCache = new Map();
+const P = d => { if (typeof d !== 'string') return d; let p = pathCache.get(d); if (!p) pathCache.set(d, p = new Path2D(d)); return p; };
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.ceil(w); c.height = Math.ceil(h); return c; };
+const FONT = '"Yuanti SC","PingFang SC","Hiragino Sans GB",system-ui,sans-serif';
+function circ(g, x, y, r, f) { g.fillStyle = f; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+function oval(g, x, y, a, b, f, rot = 0) { g.fillStyle = f; g.beginPath(); g.ellipse(x, y, a, b, rot, 0, TAU); g.fill(); }
+function rr(x, y, w, h, r) { const k = `r${x},${y},${w},${h},${r}`; let p = pathCache.get(k); if (!p) { p = new Path2D(); r = Math.min(r, w / 2, h / 2); p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r); p.arcTo(x, y + h, x, y, r); p.arcTo(x, y, x + w, y, r); p.closePath(); pathCache.set(k, p); } return p; }
+function lg(g, x0, y0, x1, y1, ...st) { const q = g.createLinearGradient(x0, y0, x1, y1); st.forEach((c, i) => Array.isArray(c) ? q.addColorStop(c[0], c[1]) : q.addColorStop(i / (st.length - 1), c)); return q; }
+function rg(g, x, y, r, ...st) { const q = g.createRadialGradient(x, y, 0, x, y, r); st.forEach((c, i) => Array.isArray(c) ? q.addColorStop(c[0], c[1]) : q.addColorStop(i / (st.length - 1), c)); return q; }
+// 预渲染小图：key 命中就直接用
+const sprites = new Map();
+function spr(key, w, h, fn, k = 2) {
+  let c = sprites.get(key);
+  if (!c) { c = mk(w * k, h * k); const g = c.getContext('2d'); g.scale(k, k); g.translate(w / 2, h / 2); g.lineJoin = g.lineCap = 'round'; fn(g); c.w = w; c.h = h; sprites.set(key, c); }
+  return c;
+}
+const put = (g, c, x, y, s = 1) => g.drawImage(c, x - c.w * s / 2, y - c.h * s / 2, c.w * s, c.h * s);
+
+/* ========== 2. 厚涂画法：没有描边，靠光、材质和接缝说话。主光从左上来，暖；暗部偏冷 ========== */
+const DK = '#16262a', CREAM = '#f4ecdc', TEAL = '#24474c', CORAL = '#cf6a45', AMBER = '#e2ab4f';
+const RB = ['#b9483a', '#d5823f', '#dcb152', '#5f9470', '#3d7894', '#7c6590'];
+function shadeOf(c) { if (c === 'rainbow') return '30,24,40'; const [r, q, b] = hex(c); return r > q + 18 && r > b ? '58,16,22' : '8,34,46'; }
+function fillOf(g, c, x0 = 60, x1 = 950) { return c === 'rainbow' ? lg(g, x0, 220, x1, 420, ...RB) : c; }
+function clipDo(g, d, fn) { g.save(); g.clip(P(d)); fn(g); g.restore(); }
+function line(g, d, c, w, a = 1) { g.save(); g.globalAlpha *= a; g.strokeStyle = c; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.stroke(P(d)); g.restore(); }
+function soft(g, x, y, a, b, c, al = 1, rot = 0) { g.save(); g.globalAlpha *= al; g.translate(x, y); g.rotate(rot); g.scale(a, b); circ(g, 0, 0, 1, rg(g, 0, 0, 1, [0, c], [.5, `rgba(${hex(c)},.42)`], [1, `rgba(${hex(c)},0)`])); g.restore(); }
+// 小零件：底色 + 上亮下暗 + 顶边一线光 + 极细的暗边
+function part(g, d, col, { lw = 1, y0, y1, hi = .5, lo = .52 } = {}) {
+  const p = P(d); g.lineJoin = g.lineCap = 'round'; const sh = shadeOf(col);
+  if (lw) { g.strokeStyle = `rgba(${sh},.62)`; g.lineWidth = 3; g.stroke(p); }
+  g.fillStyle = fillOf(g, col); g.fill(p); if (y0 == null) return;
+  g.save(); g.clip(p); const h = y1 - y0;
+  g.fillStyle = lg(g, 0, y0, h * .25, y1, [0, `rgba(255,240,212,${hi})`], [.4, 'rgba(255,240,212,.06)'], [.52, `rgba(${sh},.04)`], [1, `rgba(${sh},${lo})`]); g.fillRect(-900, y0 - 30, 2900, h + 60);
+  g.strokeStyle = lg(g, 0, y0, 0, y0 + h * .6, 'rgba(255,246,226,.85)', 'rgba(255,246,226,0)'); g.lineWidth = 4; g.stroke(p); g.restore();
+}
+// 湿漆车身：天光、窗光、清晰的地平线反射、地面回光，再加边缘的环境遮蔽
+function paint(g, d, c, x0, x1, y0, h, y1) {
+  const p = P(d), sh = shadeOf(c), w = x1 - x0; g.fillStyle = fillOf(g, c, x0, x1); g.fill(p); g.save(); g.clip(p);
+  g.fillStyle = lg(g, 0, y0, 0, h, [0, 'rgba(255,240,212,.62)'], [.35, 'rgba(255,238,208,.2)'], [1, 'rgba(255,238,208,.05)']); g.fillRect(x0, y0, w, h - y0);
+  for (let i = 0; i < 3; i++) { const q = h + i * 3; g.beginPath(); g.moveTo(x0, q + 6); g.bezierCurveTo(x0 + w * .22, q - 9, x0 + w * .36, q + 11, x0 + w * .54, q + 1); g.bezierCurveTo(x0 + w * .72, q - 8, x0 + w * .86, q + 9, x1, q - 5); g.lineTo(x1, y1); g.lineTo(x0, y1); g.fillStyle = lg(g, 0, h - 8, 0, y1, [0, `rgba(${sh},.24)`], [.55, `rgba(${sh},.1)`], [1, `rgba(${sh},.2)`]); g.fill(); }
+  g.fillStyle = lg(g, 0, y1 - 46, 0, y1, 'rgba(255,206,150,0)', 'rgba(255,206,150,.3)', 'rgba(255,206,150,0)'); g.fillRect(x0, y1 - 46, w, 46);
+  soft(g, x0 + w * .24, lerp(y0, h, .72), w * .3, (h - y0) * .5, '#fff0d2', .42); soft(g, x1 - w * .06, h, w * .16, (y1 - y0) * .8, '#0e2a33', .32);
+  g.fillStyle = lg(g, x0, 0, x1, 0, 'rgba(255,232,192,.16)', 'rgba(255,232,192,0)', `rgba(${sh},.16)`); g.fillRect(x0, y0, w, y1 - y0);
+  for (const [k, a] of [[30, .05], [18, .08], [8, .14]]) { g.strokeStyle = lg(g, 0, y0, 0, y1, `rgba(${sh},0)`, `rgba(${sh},${a * 2.4})`); g.lineWidth = k; g.stroke(p); }
+  g.strokeStyle = lg(g, 0, y0, 0, lerp(y0, y1, .55), 'rgba(255,248,230,.95)', 'rgba(255,248,230,0)'); g.lineWidth = 5; g.stroke(p); g.restore();
+}
+const seam = (g, d, a = 1) => { line(g, d, DK, 2.6, .55 * a); g.save(); g.translate(2.2, 1.4); line(g, d, '#fff2d8', 1.6, .3 * a); g.restore(); };
+const crease = (g, d, a = 1) => { g.save(); g.translate(0, 3.5); line(g, d, DK, 5, .2 * a); g.restore(); line(g, d, '#fff4dc', 2.6, .62 * a); };
+function glass(g, d, x0, y0, x1, y1, lw = 5) {
+  const p = P(d), w = x1 - x0, h = y1 - y0; g.lineJoin = 'round'; g.strokeStyle = '#121d20'; g.lineWidth = lw; g.stroke(p);
+  g.fillStyle = lg(g, x0, y0, x0 + w * .4, y1, '#a9bdb4', '#5d7b7c', '#27424a'); g.fill(p); g.save(); g.clip(p);
+  g.fillStyle = 'rgba(12,28,34,.5)'; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y0 + h * .74); g.bezierCurveTo(x0 + w * .3, y0 + h * .55, x0 + w * .4, y0 + h * .82, x0 + w * .6, y0 + h * .7); g.bezierCurveTo(x0 + w * .8, y0 + h * .6, x0 + w * .9, y0 + h * .76, x1, y0 + h * .68); g.lineTo(x1, y1); g.fill();
+  for (const [a, b, al] of [[.16, .26, .34], [.5, .07, .26]]) { g.fillStyle = lg(g, 0, y0, 0, y1, `rgba(255,242,214,${al})`, 'rgba(255,242,214,.04)'); g.beginPath(); g.moveTo(x0 + w * a + h * .3, y0 - 5); g.lineTo(x0 + w * (a + b) + h * .3, y0 - 5); g.lineTo(x0 + w * (a + b) - h * .25, y1); g.lineTo(x0 + w * a - h * .25, y1); g.fill(); }
+  g.strokeStyle = lg(g, 0, y0, 0, y1, 'rgba(255,246,224,.75)', 'rgba(255,246,224,.08)'); g.lineWidth = 3; g.stroke(p); g.restore();
+}
+const chrome = (g, d, y0, y1, lw = 2) => { const p = P(d); g.strokeStyle = 'rgba(14,28,32,.7)'; g.lineWidth = lw ? 3 : 0.01; g.stroke(p); g.fillStyle = lg(g, 0, y0, 0, y1, [0, '#fbf3e0'], [.38, '#b7c0ba'], [.52, '#50635f'], [.62, '#7d8c88'], [1, '#e2d8c2']); g.fill(p); };
+function star(g, x, y, r, n = 5, k = .5, rot = -Math.PI / 2) { g.beginPath(); for (let i = 0; i < n * 2; i++) { const a = rot + i * Math.PI / n, q = i % 2 ? r * k : r; g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.closePath(); }
+function heart(g, x, y, r) { g.beginPath(); g.moveTo(x, y + r * .9); g.bezierCurveTo(x - r * 1.5, y - r * .1, x - r * .8, y - r * 1.15, x, y - r * .4); g.bezierCurveTo(x + r * .8, y - r * 1.15, x + r * 1.5, y - r * .1, x, y + r * .9); g.closePath(); }
+// 笔触和颗粒：所有“画出来的”面都叠一点，像厚涂概念图
+const grain = (() => { const c = mk(512, 512), g = c.getContext('2d'); g.lineCap = 'round'; for (let i = 0; i < 700; i++) { const x = R() * 512, y = R() * 512, a = -.9 + R() * .5, l = 40 + R() * 90; g.strokeStyle = R() < .5 ? `rgba(255,240,208,${.008 + R() * .016})` : `rgba(10,34,42,${.008 + R() * .016})`; g.lineWidth = 12 + R() * 34; for (const [dx, dy] of [[0, 0], [-512, 0], [0, -512]]) { g.beginPath(); g.moveTo(x + dx, y + dy); g.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l); g.stroke(); } } for (let i = 0; i < 5000; i++) { g.fillStyle = R() < .5 ? 'rgba(255,250,235,.05)' : 'rgba(0,20,26,.045)'; g.fillRect(R() * 512, R() * 512, 1.6, 1.6); } return c; })();
+const brush = (g, x, y, w, h, op = 'source-atop', a = 1) => { g.save(); g.globalCompositeOperation = op; g.globalAlpha = a; g.fillStyle = g.createPattern(grain, 'repeat'); g.fillRect(x, y, w, h); g.restore(); };
+
+/* ---------- 轮毂：都是金属和烤漆 ---------- */
+const RIMS = ['steel', 'star', 'flower', 'candy', 'sun'];
+const RIMNAME = { steel: '银色轮子', star: '星星轮子', flower: '花瓣轮子', candy: '风车轮子', sun: '太阳轮子' };
+function rimArt(g, k, r) {
+  const disc = c => { circ(g, 0, 0, r, '#1a2527'); circ(g, 0, 0, r * .62, '#5d6664'); circ(g, 0, 0, r * .56, '#474f4e'); g.strokeStyle = c; g.lineWidth = r * .1; g.beginPath(); g.arc(0, 0, r * .94, 0, TAU); g.stroke(); };
+  const spoke = (n, c, fn) => { for (let i = 0; i < n; i++) { g.save(); g.rotate(i * TAU / n); g.fillStyle = 'rgba(8,18,20,.5)'; g.save(); g.translate(r * .03, r * .04); fn(); g.fill(); g.restore(); g.fillStyle = c; fn(); g.fill(); g.restore(); } };
+  if (k === 'steel') { disc('#c9cec6'); spoke(10, '#d5d8cf', () => { g.beginPath(); g.moveTo(-r * .055, -r * .15); g.lineTo(-r * .075, -r * .92); g.lineTo(r * .075, -r * .92); g.lineTo(r * .055, -r * .15); g.closePath(); }); circ(g, 0, 0, r * .24, '#e4e3d8'); circ(g, 0, 0, r * .13, '#3b4a4b'); }
+  if (k === 'star') { disc('#d8b467'); star(g, r * .02, r * .04, r * .93, 5, .42); g.fillStyle = 'rgba(8,18,20,.5)'; g.fill(); star(g, 0, 0, r * .92, 5, .42); g.fillStyle = '#e6c57a'; g.fill(); star(g, 0, 0, r * .62, 5, .42); g.fillStyle = '#f5e3b0'; g.fill(); circ(g, 0, 0, r * .12, '#7a5a28'); }
+  if (k === 'flower') { disc('#eee2cc'); spoke(7, '#efe4cf', () => { g.beginPath(); g.ellipse(0, -r * .56, r * .2, r * .32, 0, 0, TAU); }); circ(g, 0, 0, r * .27, '#c9674a'); circ(g, -r * .05, -r * .07, r * .12, '#e39a78'); }
+  if (k === 'candy') { circ(g, 0, 0, r, '#efe6d2'); spoke(8, '#3f7f82', () => { g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(r * .34, -r * .4, r * .06, -r * .9); g.quadraticCurveTo(-r * .16, -r * .9, -r * .3, -r * .82); g.quadraticCurveTo(r * .06, -r * .42, 0, 0); }); g.strokeStyle = '#c9cec6'; g.lineWidth = r * .1; g.beginPath(); g.arc(0, 0, r * .94, 0, TAU); g.stroke(); circ(g, 0, 0, r * .16, '#d9d3c2'); }
+  if (k === 'sun') { disc('#cf8a3e'); star(g, 0, 0, r * .92, 14, .62); g.fillStyle = '#dc9a45'; g.fill(); circ(g, 0, 0, r * .5, '#efbf62'); circ(g, 0, 0, r * .38, '#f7d98e'); circ(g, 0, 0, r * .12, '#a9662b'); }
+}
+function wheel(g, x, y, r, rim, ang) {
+  put(g, spr('tyre', 220, 220, q => { circ(q, 0, 0, 100, rg(q, -14, -18, 116, [0, '#3a4445'], [.6, '#2c3536'], [.86, '#222b2c'], [1, '#10181a'])); q.strokeStyle = 'rgba(255,238,206,.2)'; q.lineWidth = 7; q.beginPath(); q.arc(0, 0, 94, 3.5, 5.2); q.stroke(); q.strokeStyle = 'rgba(255,238,206,.1)'; q.lineWidth = 2; for (const k of [78, 83]) { q.beginPath(); q.arc(0, 0, k, 0, TAU); q.stroke(); } circ(q, 0, 0, 70, '#0d1517'); }), x, y, r / 100);
+  g.save(); g.translate(x, y); g.rotate(ang); put(g, spr('rim' + rim, 144, 144, q => rimArt(q, rim, 66)), 0, 0, r / 100); g.restore();
+  put(g, spr('rimgl', 144, 144, q => { q.beginPath(); q.arc(0, 0, 66, 0, TAU); q.clip(); q.fillStyle = lg(q, -30, -66, 30, 66, 'rgba(255,240,210,.42)', 'rgba(255,240,210,0)', 'rgba(8,30,38,.5)'); q.fillRect(-70, -70, 140, 140); q.strokeStyle = 'rgba(8,20,24,.55)'; q.lineWidth = 8; q.beginPath(); q.arc(0, 3, 68, 3.3, 6.1); q.stroke(); }), x, y, r / 100);
+}
+
+/* ---------- 小动物：毛绒绒的软体积，小眼睛 ---------- */
+const FOLK = { bear: ['#a47650', '#dcc09a', '小熊'], rabbit: ['#e9dfcf', '#d9aa9c', '小兔'], cat: ['#cf8f52', '#f0dfc2', '小猫'], panda: ['#ece6da', '#ece6da', '熊猫'], pig: ['#d9a196', '#ecc4b6', '小猪'], frog: ['#7f9e68', '#c9d3a0', '青蛙'] };
+function folkArt(g, k, happy) {
+  g.translate(0, 4);
+  const [c, c2] = FOLK[k], ink = '#2a2322', dk = k === 'panda' ? '#3a3a3c' : c;
+  const O = (x, y, a, b, f, rot = 0) => { oval(g, x, y, a, b, f, rot); g.save(); g.beginPath(); g.ellipse(x, y, a, b, rot, 0, TAU); g.clip(); soft(g, x - a * .4, y - b * .55, a * 1.1, b * 1.0, '#fff0d2', .55); soft(g, x + a * .45, y + b * .75, a * 1.25, b * 1.0, '#1d3036', .42); g.restore(); };
+  part(g, 'M-52 150C-56 84 -36 40 0 40C36 40 56 84 52 150Z', { bear: '#50757a', rabbit: '#b9694c', cat: '#3f6a72', panda: '#c89a4e', pig: '#6d8a78', frog: '#a9573f' }[k], { y0: 60, y1: 150 });
+  part(g, 'M-38 40Q0 66 38 40Q46 56 36 66Q0 82 -36 66Q-46 56 -38 40Z', k === 'bear' ? '#d59a4c' : '#efe3cc', { y0: 40, y1: 80 });
+  if (k === 'rabbit') for (const s of [-1, 1]) { O(s * 20, -76, 13, 42, c, s * .13); oval(g, s * 20, -72, 6, 28, 'rgba(201,140,126,.7)', s * .13); }
+  else if (k === 'cat') for (const s of [-1, 1]) { part(g, `M${s * 12} -42Q${s * 36} -76 ${s * 47} -70Q${s * 58} -56 ${s * 52} -14Z`, c, { y0: -74, y1: -10 }); part(g, `M${s * 28} -44Q${s * 40} -62 ${s * 45} -58Q${s * 50} -48 ${s * 46} -28Z`, '#c98370', { lw: 0 }); }
+  else if (k === 'pig') for (const s of [-1, 1]) part(g, `M${s * 16} -46Q${s * 44} -70 ${s * 54} -58Q${s * 56} -36 ${s * 44} -22Z`, '#cf9086', { y0: -66, y1: -20 });
+  else if (k === 'frog') for (const s of [-1, 1]) O(s * 27, -42, 19, 19, c);
+  else for (const s of [-1, 1]) { O(s * 40, -40, 17, 17, dk); if (k === 'bear') oval(g, s * 40, -38, 9, 9, 'rgba(90,54,34,.5)'); }
+  O(0, 0, 60, 51, c);
+  if (k === 'panda') for (const s of [-1, 1]) oval(g, s * 24, -3, 13, 16, dk, s * .5);
+  if (k === 'pig') { O(0, 14, 17, 12, '#cd8b80'); oval(g, -6, 14, 2.8, 4, '#7d4640'); oval(g, 6, 14, 2.8, 4, '#7d4640'); } else if (k !== 'frog') { O(0, 19, 24, 17, c2); oval(g, 0, 9, 7, 5, k === 'rabbit' ? '#b8705f' : ink); }
+  const ey = k === 'frog' ? -42 : -6;
+  for (const s of [-1, 1]) { if (happy) { g.strokeStyle = k === 'panda' ? '#f4ecdc' : ink; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.arc(s * 24, ey + 4, 7, Math.PI * 1.12, Math.PI * 1.88); g.stroke(); } else { circ(g, s * 24, ey, 6, k === 'panda' ? '#0e1315' : ink); circ(g, s * 24 - 2, ey - 2.4, 2, '#fff'); } soft(g, s * 40, 12, 14, 10, '#c9584a', .4); }
+  g.strokeStyle = ink; g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); if (k === 'frog') g.arc(0, 0, happy ? 26 : 22, .5, 2.64); else g.arc(0, k === 'pig' ? 24 : 17, happy ? 9 : 7, .35, 2.79); g.stroke();
+}
+const folk = (k, happy) => spr('folk' + k + happy, 170, 300, g => folkArt(g, k, happy));
+
+/* ========== 3. 八辆车（车坐标 1000x600，轮子着地 y=560，车头朝右） ==========
+   back 在车身后面的活动件，draw 静态车身，front 在前面的活动件；a={p:惊喜进度,t:时间} */
+const lamp = (g, x, y, a, b, c, rot = 0) => { oval(g, x, y, a + 3, b + 3, '#121c1e', rot); oval(g, x, y, a, b, c, rot); soft(g, x - a * .2, y - b * .3, a * .9, b * .6, '#fff0d8', .75, rot); };
+const arch = (g, x, y, r, c) => { g.fillStyle = '#0d1719'; g.beginPath(); g.arc(x, y, r + 11, Math.PI - .16, .16); g.closePath(); g.fill(); g.strokeStyle = lg(g, x - r, y - r, x + r, y, 'rgba(255,244,220,.75)', 'rgba(255,244,220,.08)'); g.lineWidth = 3; g.beginPath(); g.arc(x, y, r + 13, Math.PI + .05, -.05); g.stroke(); };
+const handle = (g, x, y, w = 40) => { g.fillStyle = 'rgba(8,20,24,.4)'; g.fill(rr(x, y + 3, w, 9, 4)); chrome(g, rr(x, y, w, 8, 4), y, y + 8, 0); };
+const hl = (g, d, w = 10, a = .85) => line(g, d, '#fff4dc', w * .42, a * .7);
+const under = (g, x0, x1, y) => { g.fillStyle = '#10191b'; g.fill(rr(x0, y, x1 - x0, 30, 12)); };
+function beacon(g, x, y, c, on, w = 34) { chrome(g, rr(x - w - 4, y - 7, w * 2 + 8, 9, 4), y - 7, y + 2); part(g, `M${x - w} ${y - 7}V${y - 18}Q${x - w} ${y - 34} ${x - w * .5} ${y - 35}H${x + w * .5}Q${x + w} ${y - 34} ${x + w} ${y - 18}V${y - 7}Z`, on ? mix(c, '#ffffff', .5) : c, { y0: y - 38, y1: y - 6 }); if (on) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, x, y - 20, 110, 80, c, .9); g.restore(); } }
+function bumper(g, x0, x1, y, h = 18) { chrome(g, rr(x0, y, x1 - x0, h, h / 2), y, y + h); g.fillStyle = '#1b2729'; g.fill(rr(x0 + 8, y + h * .5, x1 - x0 - 16, 4, 2)); }
+const NOA = { p: 0, t: 0 }, none = () => { };
+// 平头卡车驾驶室（消防车、垃圾车共用）
+function cab(g, c) {
+  const k = 'M688 500V232Q688 196 724 193H858Q906 193 918 228L944 340Q954 376 954 424V488Q954 500 942 500Z'; paint(g, k, c, 680, 960, 190, 372, 500);
+  glass(g, 'M724 216H852Q862 216 865 226L886 326Q886 334 878 334H724Q714 334 714 324V226Q714 216 724 216Z', 714, 216, 886, 334); g.save(); g.globalAlpha = .5; oval(g, 790, 324, 34, 30, '#0f1e22'); oval(g, 790, 282, 17, 20, '#0f1e22'); g.restore();
+  glass(g, 'M882 217Q898 220 903 238L925 332H906Z', 880, 217, 925, 332, 4); seam(g, 'M700 214V470M700 352H888C894 390 894 420 880 440'); crease(g, 'M694 358H930'); handle(g, 712, 368);
+  part(g, 'M688 462H954V488Q954 500 942 500H688Z', '#2b393b', { y0: 462, y1: 500, hi: .25 }); part(g, rr(890, 244, 20, 66, 9), '#1d2a2c', { y0: 244, y1: 310 }); part(g, rr(842, 452, 40, 10, 4), '#c9cec6', { y0: 452, y1: 462 });
+}
+const CARS = {
+  sedan: {
+    name: '小轿车', color: '#b9483a', rim: 'steel', horn: [392, 494], hi: '小轿车来啦', wheels: [[222, 486, 74], [770, 486, 74]], eyes: [[902, 386, 31, 25]], roof: [430, 190],
+    spots: [[560, 392], [640, 380], [112, 420], [475, 345]], hides: [[400, 390], [350, 440], [345, 345], [470, 445], [120, 350]],
+    back(g, c, a) { if (a.p > .02) { g.save(); g.beginPath(); g.rect(440, -80, 240, 285); g.clip(); put(g, folk('bear', true), 545 + Math.sin(a.t * 6) * 5, 230 - a.p * 100, .86); g.restore(); } },
+    draw(g, c) {
+      under(g, 120, 900, 478); const b = 'M72 474C62 440 60 392 70 364C78 340 104 325 150 317L238 305C286 242 330 207 384 197C450 185 540 185 590 199C644 214 690 262 724 305C800 309 872 321 912 344C944 364 953 400 951 442C950 472 944 490 930 496H92C80 494 76 486 72 474Z';
+      paint(g, b, c, 60, 955, 188, 376, 496);
+      soft(g, 800, 322, 90, 13, '#fff4dc', .8, .1); soft(g, 460, 199, 130, 9, '#fff4dc', .85);
+      part(g, 'M252 306C300 246 340 214 392 206C450 197 536 197 584 209C632 224 668 262 700 306Z', '#1a282b', { lw: 0 }); glass(g, 'M268 302C308 252 344 224 392 216C414 212 434 211 450 211V302Z', 268, 211, 450, 302, 3); glass(g, 'M466 210C520 208 558 211 580 219C602 228 622 244 640 262V302H466Z', 466, 209, 640, 302, 3); glass(g, 'M650 272L678 302H650Z', 650, 270, 680, 302, 2);
+      g.save(); g.clip(P('M466 210C520 208 558 211 580 219C602 228 622 244 640 262V302H466Z')); g.globalAlpha = .5; g.fillStyle = '#101d20'; g.fill(rr(486, 244, 42, 80, 16)); g.fill(rr(494, 226, 26, 26, 10)); line(g, 'M606 302Q596 276 616 268', '#101d20', 6); g.restore();
+      line(g, 'M244 308H706', '#efe3cc', 4); line(g, 'M244 311H706', '#3a4a4a', 2, .8); crease(g, 'M84 346C260 330 640 330 906 352'); seam(g, 'M458 312V474M330 312C318 360 312 400 326 440M672 312C690 350 694 380 684 410M458 474H690'); seam(g, 'M724 306C780 324 840 336 916 346', .6);
+      handle(g, 392, 346); handle(g, 606, 346); part(g, 'M676 292Q704 282 712 296V312H684Z', c, { y0: 284, y1: 312 });
+      lamp(g, 76, 388, 9, 22, '#9e2f27'); lamp(g, 77, 418, 7, 7, '#d98b3c'); bumper(g, 58, 148, 446); bumper(g, 862, 962, 452); lamp(g, 940, 432, 6, 7, '#dd9140');
+      arch(g, 222, 486, 74); arch(g, 770, 486, 74);
+    }
+  },
+  fire: {
+    name: '消防车', color: '#ad3a2e', rim: 'steel', horn: [440, 587], hi: '消防车来啦', wheels: [[196, 490, 70], [798, 490, 70]], eyes: [[926, 416, 25, 20]], roof: [760, 190],
+    spots: [[530, 428], [612, 428], [720, 415], [90, 420]], hides: [[330, 430], [400, 430], [465, 430], [290, 415], [90, 420]],
+    draw(g, c) {
+      under(g, 80, 930, 480); const b = 'M52 500V248Q52 232 68 232H684V500Z'; paint(g, b, c, 50, 690, 232, 384, 500); part(g, 'M52 236Q52 226 64 226H684V244H52Z', '#d9d2c0', { y0: 226, y1: 246 });
+      for (const [x, w] of [[74, 150], [238, 150], [402, 150]]) { g.fillStyle = '#142225'; g.fill(rr(x - 4, 258, w + 8, 90, 6)); g.fillStyle = lg(g, x, 262, x + w * .4, 344, '#e6e0d0', '#a9b3ad', '#7f8e8b'); g.fill(rr(x, 262, w, 82, 3)); for (let i = 1; i < 10; i++) { g.fillStyle = 'rgba(20,38,42,.34)'; g.fillRect(x, 262 + i * 8, w, 1.8); g.fillStyle = 'rgba(255,248,230,.35)'; g.fillRect(x, 264 + i * 8, w, 1.2); } part(g, rr(x + w / 2 - 20, 334, 40, 6, 3), '#2b393b', { lw: 0 }); }
+      part(g, rr(566, 258, 104, 90, 6), '#26363a', { y0: 258, y1: 348, hi: .2 }); for (const x of [590, 618, 646]) { circ(g, x, 284, 11, '#c9cec6'); circ(g, x, 284, 9, '#f1e9d8'); line(g, `M${x} 284L${x + (x - 612) * .16} 277`, '#b9483a', 2); } for (const [x, q] of [[592, '#cf6a45'], [618, '#e2ab4f'], [644, '#6fa39b']]) circ(g, x, 318, 6, q); chrome(g, rr(580, 332, 76, 6, 3), 332, 338, 0);
+      part(g, rr(52, 366, 632, 20, 0), '#efe4cb', { lw: 0 }); part(g, rr(52, 373, 632, 5, 0), '#d5a349', { lw: 0 }); part(g, 'M52 470H684V500H52Z', '#2b393b', { y0: 470, y1: 500, hi: .2 }); lamp(g, 60, 440, 6, 18, '#9e2f27');
+      cab(g, c); part(g, rr(690, 366, 252, 18, 0), '#efe4cb', { lw: 0 }); part(g, rr(690, 372, 252, 5, 0), '#d5a349', { lw: 0 }); arch(g, 196, 490, 70); arch(g, 798, 490, 70);
+    },
+    front(g, c, a) {
+      beacon(g, 846, 194, '#4d86a8', a.p > 0 && Math.sin(a.t * 14) > 0, 26); part(g, rr(96, 208, 92, 22, 6), '#2f4043', { y0: 208, y1: 230 });
+      g.save(); g.translate(140, 206); g.rotate(-a.p * .5); const L = 520 + a.p * 70; for (let x = -24; x < L - 60; x += 30) { g.fillStyle = '#7f8e8b'; g.fillRect(x, -16, 5, 22); } for (const y of [-20, 4]) { g.fillStyle = '#26363a'; g.fill(rr(-46, y + 2, L, 9, 3)); g.fillStyle = lg(g, 0, y, 0, y + 9, '#fbf3e0', '#a8b2ac', '#6b7b78'); g.fill(rr(-46, y, L, 8, 3)); } part(g, rr(L - 60, -30, 44, 44, 7), '#d5a349', { y0: -30, y1: 14 }); g.restore(); circ(g, 140, 206, 11, '#1b2729'); circ(g, 140, 206, 6, '#c9cec6');
+    }, tip: a => [140 + Math.cos(a.p * .5) * 580, 200 - Math.sin(a.p * .5) * 580]
+  },
+  digger: {
+    name: '挖掘机', color: '#d39a3c', rim: 'steel', horn: [294, 370], hi: '挖掘机来啦', wheels: [[150, 500, 46], [272, 510, 36], [386, 510, 36], [500, 510, 36], [622, 500, 46]], eyes: [[632, 352, 25, 22]], roof: [456, 114],
+    spots: [[420, 372], [510, 372], [318, 378], [325, 296]], hides: [[210, 300], [200, 372], [262, 340], [320, 300], [180, 300]],
+    back(g, c, a) {
+      const wv = Math.sin(a.t * 6) * .22 * a.p, a1 = -.92 - a.p * .25, a2 = 1.12 - a.p * 1.15 + wv, a3 = -a.p * 1.1 + wv * 1.6, ex = 596 + Math.cos(a1) * 300, ey = 330 + Math.sin(a1) * 300, fx = ex + Math.cos(a2) * 235, fy = ey + Math.sin(a2) * 235, C = solid(c), dk = mix(C, '#0e2a33', .5), lt = mix(C, '#fff0d2', .5);
+      const beam = (x0, y0, x1, y1, w0, w1) => { const A = Math.atan2(y1 - y0, x1 - x0), l = Math.hypot(x1 - x0, y1 - y0); g.save(); g.translate(x0, y0); g.rotate(A); g.beginPath(); g.moveTo(-12, -w0 * .5); g.quadraticCurveTo(l * .4, -w0 * .85, l + 10, -w1 * .5); g.lineTo(l + 10, w1 * .5); g.quadraticCurveTo(l * .4, w0 * .35, -12, w0 * .5); g.closePath(); g.fillStyle = lg(g, 0, -w0 * .8, 0, w0 * .5, [0, lt], [.2, C], [.62, C], [.66, dk], [1, mix(dk, C, .4)]); g.fill(); g.restore(); };
+      g.save(); g.translate(fx, fy); g.rotate(a3); part(g, 'M-24 -20H34Q52 34 24 78L14 92L0 82L-10 98L-24 84L-36 96L-50 78Q-62 72 -58 58Q-28 36 -24 -20Z', '#4c5b5c', { y0: -20, y1: 98 }); line(g, 'M-14 -8Q-18 40 -46 62', '#0f1c1f', 5, .4); hl(g, 'M26 -8Q38 34 16 70', 8, .8); g.restore();
+      beam(ex, ey, fx, fy, 44, 34); line(g, `M${lerp(596, ex, .5) + 34} ${lerp(330, ey, .5) - 10}L${lerp(ex, fx, .34) + 18} ${lerp(ey, fy, .34) - 14}`, '#2b393b', 15); line(g, `M${lerp(596, ex, .72) + 32} ${lerp(330, ey, .72) - 12}L${lerp(ex, fx, .34) + 18} ${lerp(ey, fy, .34) - 14}`, '#dcd9cc', 7);
+      beam(596, 330, ex, ey, 66, 46); line(g, `M640 338L${lerp(596, ex, .5) + 26} ${lerp(330, ey, .5) + 18}`, '#2b393b', 20); line(g, `M664 306L${lerp(596, ex, .5) + 26} ${lerp(330, ey, .5) + 18}`, '#dcd9cc', 9);
+      for (const [x, y, r] of [[ex, ey, 17], [fx, fy, 14]]) { circ(g, x, y, r, '#1b2729'); circ(g, x, y, r * .68, lg(g, x - r, y - r, x + r, y + r, '#f1e9d8', '#6b7b78')); circ(g, x, y, r * .28, '#1b2729'); }
+    },
+    draw(g, c) {
+      part(g, rr(82, 444, 610, 116, 58), '#2e3839', { y0: 440, y1: 560, hi: .28 }); g.fillStyle = '#0e1719'; g.fill(rr(102, 462, 570, 80, 40)); for (let x = 132; x < 650; x += 25) { g.fillStyle = '#12191b'; g.fillRect(x, 442, 5, 14); g.fillRect(x, 549, 5, 12); g.fillStyle = 'rgba(255,240,212,.16)'; g.fillRect(x + 5, 444, 14, 4); } part(g, 'M200 470H560L540 496H220Z', mix(solid(c), '#0e2a33', .45), { y0: 466, y1: 496 });
+      part(g, rr(210, 424, 340, 24, 6), '#26363a', { y0: 424, y1: 448 }); const h = 'M58 426V322Q62 272 112 266L352 256V426Z'; paint(g, h, c, 50, 356, 256, 352, 426); for (let i = 0; i < 7; i++) { g.fillStyle = 'rgba(12,30,34,.62)'; g.fill(rr(84, 312 + i * 11, 58, 5, 2)); g.fillStyle = 'rgba(255,244,220,.25)'; g.fillRect(84, 317 + i * 11, 58, 1.4); } seam(g, 'M160 268V420M160 330H350'); part(g, 'M160 258V214Q160 206 168 206H180V256Z', '#4c5b5c', { y0: 206, y1: 258 }); part(g, 'M58 400H352V426H64Q58 426 58 420Z', '#26363a', { y0: 400, y1: 426, hi: .2 });
+      const k = 'M346 426V160Q346 130 376 128H528Q556 130 566 154L606 268Q664 274 672 312V426Z'; paint(g, k, c, 340, 680, 126, 352, 426); glass(g, 'M368 156H456V304H368Z', 368, 156, 456, 304); glass(g, 'M470 156H526Q540 158 546 174L580 280H470Z', 470, 156, 580, 280); g.save(); g.globalAlpha = .55; g.fillStyle = '#101d20'; g.fill(rr(386, 232, 42, 74, 12)); g.fill(rr(392, 206, 28, 28, 10)); line(g, 'M516 280L506 236', '#101d20', 5); circ(g, 506, 234, 6, '#101d20'); g.restore();
+      seam(g, 'M462 146V412M356 412H462'); handle(g, 374, 318); crease(g, 'M352 334H664'); part(g, 'M346 404H672V426H346Z', '#26363a', { y0: 404, y1: 426, hi: .2 }); part(g, 'M356 128Q360 116 380 116H532Q552 118 558 130Z', '#26363a', { y0: 114, y1: 130 }); lamp(g, 548, 136, 8, 6, '#f0dba6');
+    }
+  },
+  police: {
+    name: '警车', color: '#2f5f80', rim: 'star', horn: [523, 659], hi: '警车来啦', wheels: [[218, 486, 75], [772, 486, 75]], eyes: [[904, 390, 29, 23]], roof: [230, 196],
+    spots: [[600, 395], [735, 362], [662, 345], [355, 395]], hides: [[355, 395], [255, 362], [120, 385], [600, 395], [735, 362]],
+    draw(g, c) {
+      under(g, 120, 900, 480); const b = 'M66 476C56 432 58 362 74 324C84 264 108 220 152 208C260 193 470 191 556 201C618 211 668 256 704 302C800 305 882 319 920 345C948 367 953 410 951 448C950 476 944 492 930 498H90Q72 496 66 476Z'; paint(g, b, c, 56, 955, 192, 380, 498);
+      clipDo(g, b, () => { part(g, 'M308 306H700C706 350 694 400 668 440H308Z', '#ece5d6', { lw: 0 }); g.fillStyle = lg(g, 0, 306, 0, 440, 'rgba(255,250,235,.4)', 'rgba(8,34,46,.02)', 'rgba(8,34,46,.32)'); g.fillRect(308, 306, 400, 134); g.fillStyle = '#d5a349'; g.fillRect(0, 440, 1000, 5); });
+      soft(g, 800, 320, 90, 12, '#fff4dc', .75, .1); part(g, 'M96 304C104 262 122 232 158 224C260 210 470 208 552 217C604 226 648 262 682 304Z', '#162528', { lw: 0 }); glass(g, 'M110 300C118 264 134 238 164 233L292 226V300Z', 110, 226, 292, 300, 3); glass(g, 'M308 225C360 222 420 221 468 222V300H308Z', 308, 221, 468, 300, 3); glass(g, 'M484 222C520 222 546 224 562 229C594 238 634 270 660 300H484Z', 484, 222, 660, 300, 3); g.save(); g.globalAlpha = .5; g.fillStyle = '#101d20'; g.fill(rr(504, 244, 40, 56, 14)); g.fill(rr(330, 246, 40, 54, 14)); g.restore();
+      line(g, 'M92 306H690', '#c9cec6', 3); line(g, 'M150 202H500', '#1b2729', 5); line(g, 'M150 199H500', '#dcd9cc', 2.4); crease(g, 'M72 348C260 336 660 334 912 354', .8); seam(g, 'M476 306V476M308 306V440M682 306C704 350 698 396 670 440M330 478H668'); handle(g, 406, 336); handle(g, 616, 336); part(g, 'M664 292Q694 282 700 296V312H672Z', '#26363a', { y0: 284, y1: 312 });
+      star(g, 476, 384, 40, 6, .62); g.fillStyle = 'rgba(8,24,30,.4)'; g.fill(); part(g, (star(g, 476, 380, 39, 6, .62), new Path2D((() => { let d = ''; for (let i = 0; i < 12; i++) { const a = -Math.PI / 2 + i * Math.PI / 6, r = i % 2 ? 25 : 39; d += (i ? 'L' : 'M') + (476 + Math.cos(a) * r) + ' ' + (380 + Math.sin(a) * r); } return d + 'Z'; })())), '#d5a349', { y0: 342, y1: 420 }); circ(g, 476, 380, 16, '#f1e3bd'); star(g, 476, 380, 10); g.fillStyle = '#2f5f80'; g.fill();
+      part(g, 'M66 474H950Q948 494 930 498H90Q72 496 66 474Z', '#26363a', { y0: 470, y1: 498, hi: .2 }); lamp(g, 78, 350, 8, 26, '#9e2f27'); bumper(g, 58, 140, 452, 14); bumper(g, 866, 960, 456, 14); arch(g, 218, 486, 75); arch(g, 772, 486, 75);
+    },
+    front(g, c, a) { const f = a.p > 0 ? (Math.sin(a.t * 12) > 0 ? 1 : 2) : 0; part(g, rr(352, 186, 176, 12, 4), '#26363a', { y0: 186, y1: 198 }); beacon(g, 396, 190, '#b8443a', f === 1, 36); beacon(g, 484, 190, '#3f7ba6', f === 2, 36); }
+  },
+  bus: {
+    name: '公交车', color: '#d08a3a', rim: 'flower', horn: [330, 415], hi: '公交车来啦', wheels: [[214, 492, 68], [742, 492, 68]], eyes: [[926, 418, 26, 20]], roof: [430, 136],
+    spots: [[560, 418], [632, 386], [150, 368], [480, 400]], hides: [[330, 400], [396, 400], [462, 400], [90, 400], [363, 448]],
+    draw(g, c) {
+      under(g, 80, 920, 482); const b = 'M44 500V206Q44 140 108 136H856Q914 138 928 190L948 330Q956 382 956 432V488Q956 500 942 500Z'; paint(g, b, c, 40, 960, 136, 396, 500);
+      clipDo(g, b, () => { part(g, 'M40 130H960V330H40Z', '#efe4cb', { lw: 0 }); g.fillStyle = lg(g, 0, 136, 0, 330, 'rgba(255,252,240,.75)', 'rgba(255,240,212,.05)', 'rgba(40,40,40,.18)'); g.fillRect(40, 130, 920, 200); soft(g, 330, 142, 330, 12, '#ffffff', .8); g.fillStyle = 'rgba(12,30,34,.5)'; g.fillRect(40, 330, 920, 2.4); g.fillStyle = 'rgba(255,246,224,.7)'; g.fillRect(40, 333, 920, 2.4); });
+      part(g, 'M62 200Q62 182 80 182H880Q902 182 908 204L926 318H62Z', '#172629', { lw: 0 }); for (let i = 0; i < 5; i++) glass(g, rr(74 + i * 122, 192, 112, 116, 8), 74 + i * 122, 192, 186 + i * 122, 308, 2);
+      part(g, rr(684, 182, 100, 296, 8), '#172629'); for (const x of [692, 737]) { glass(g, rr(x, 194, 40, 270, 5), x, 194, x + 40, 464, 2); chrome(g, rr(x + (x < 700 ? 33 : 3), 330, 4, 60, 2), 330, 390, 0); } glass(g, 'M800 192H866V308H800Z', 800, 192, 866, 308, 2); glass(g, 'M878 192Q892 194 896 208L913 308H878Z', 878, 192, 913, 308, 2);
+      crease(g, 'M50 356H680M788 356H940'); crease(g, 'M50 456H140M290 456H668', .5); seam(g, 'M300 340V480M560 340V480', .6); part(g, 'M44 474H956V488Q956 500 942 500H56Q44 500 44 488Z', '#26363a', { y0: 474, y1: 500, hi: .2 }); part(g, rr(120, 148, 150, 24, 5), '#1b2729', { lw: 0 }); for (let i = 0; i < 3; i++) { star(g, 160 + i * 34, 160, 7); g.fillStyle = '#e2ab4f'; g.fill(); }
+      lamp(g, 52, 400, 6, 24, '#9e2f27'); part(g, rr(934, 204, 15, 58, 7), '#1b2729', { y0: 204, y1: 262 }); arch(g, 214, 492, 68); arch(g, 742, 492, 68);
+    },
+    front(g, c, a) { if (a.p < .02) return; ['cat', 'rabbit', 'panda', 'pig', 'frog'].forEach((k, i) => { const x = 74 + i * 122; clipDo(g, rr(x, 192, 112, 116, 8), () => { g.save(); g.globalAlpha *= a.p * .8; g.fillStyle = lg(g, 0, 192, 0, 308, '#f0d9a8', '#c99a62'); g.fillRect(x, 192, 112, 116); g.restore(); put(g, folk(k, true), x + 56, 385 - a.p * 118 - Math.abs(Math.sin(a.t * 4 + i)) * 9, .74); soft(g, x + 20, 200, 40, 80, '#fff4dc', .35, .5); }); }); }
+  },
+  trash: {
+    name: '垃圾车', color: '#4f8163', rim: 'flower', horn: [262, 330], hi: '垃圾车来啦', wheels: [[186, 490, 70], [346, 490, 70], [798, 490, 70]], eyes: [[926, 416, 25, 20]], roof: [780, 190],
+    spots: [[520, 395], [600, 395], [545, 300], [600, 220]], hides: [[200, 265], [290, 215], [290, 360], [480, 180], [190, 340]],
+    draw(g, c) {
+      under(g, 90, 930, 480); const b = 'M60 474C28 340 58 196 190 156Q206 150 230 150H624Q664 152 664 192V484H78Q64 484 60 474Z', C = c === 'rainbow' ? c : mix(c, '#efe4cb', .16); paint(g, b, C, 40, 670, 150, 366, 484);
+      for (const x of [210, 330, 450, 570]) { g.save(); g.clip(P(b)); g.fillStyle = lg(g, x - 12, 0, x + 14, 0, 'rgba(255,244,220,.5)', 'rgba(8,34,46,0)', 'rgba(8,34,46,.42)', 'rgba(8,34,46,0)'); g.beginPath(); g.moveTo(x - 12, 140); g.quadraticCurveTo(x - 40, 320, x - 18, 490); g.lineTo(x + 8, 490); g.quadraticCurveTo(x - 14, 320, x + 14, 140); g.fill(); g.restore(); }
+      part(g, 'M46 440C30 366 34 306 56 250L122 270C104 330 106 396 128 452Z', '#2b393b', { y0: 250, y1: 450, hi: .3 }); for (const y of [296, 340, 384]) line(g, `M56 ${y}L100 ${y + 8}`, '#d5a349', 6, .9); part(g, 'M60 456H664V484H70Q62 480 60 456Z', '#26363a', { y0: 456, y1: 484, hi: .2 }); lamp(g, 58, 462, 7, 9, '#9e2f27');
+      g.save(); g.translate(390, 290); for (let i = 0; i < 3; i++) { g.rotate(TAU / 3); g.strokeStyle = '#efe4cb'; g.lineWidth = 13; g.lineCap = 'butt'; g.beginPath(); g.arc(0, 0, 44, -2.3, -1); g.stroke(); g.fillStyle = '#efe4cb'; g.beginPath(); g.moveTo(18, -56); g.lineTo(48, -25); g.lineTo(10, -17); g.fill(); } g.restore();
+      cab(g, c); part(g, rr(710, 182, 40, 12, 4), '#d98b3c', { y0: 182, y1: 194 }); arch(g, 186, 490, 70); arch(g, 346, 490, 70); arch(g, 798, 490, 70);
+    },
+    back(g, c, a) { if (a.p < .02) return; g.save(); g.translate(356, 152); g.rotate(-a.p * .9); part(g, rr(0, -10, 130, 12, 5), mix(solid(c), '#efe4cb', .16), { y0: -10, y1: 2 }); g.restore(); },
+    front(g, c, a) { if (a.p < .02) return; const q = clamp(a.p * 1.3, 0, 1), y = lerp(520, 130, ease(q)), r = -clamp((a.p - .5) * 2, 0, 1) * 2 + Math.sin(a.t * 9) * .05 * a.p; g.save(); g.globalAlpha *= clamp(a.p * 5, 0, 1); line(g, `M590 470L556 ${y + 20}`, '#1b2729', 15); line(g, `M588 470L554 ${y + 20}`, '#c9cec6', 6); g.translate(520, y); g.rotate(r); part(g, 'M-40 -44H40L30 56H-30Z', '#b9694c', { y0: -44, y1: 56 }); for (const x of [-16, 0, 16]) line(g, `M${x} -34L${x * .8} 46`, '#1b2729', 3, .25); part(g, rr(-46, -56, 92, 14, 6), '#c97a5b', { y0: -56, y1: -42 }); g.restore(); }, tip: () => [430, 110]
+  },
+  train: {
+    name: '动车', color: '#e8e1d2', rim: 'steel', horn: [587, 740], hi: '动车进站啦', rail: true, wheels: [[118, 524, 34], [206, 524, 34], [560, 524, 34], [648, 524, 34]], eyes: [[846, 384, 17, 25, 1.02]], roof: [230, 206],
+    spots: [[495, 425], [570, 428], [645, 440], [420, 425]], hides: [[70, 420], [142, 420], [214, 420], [286, 420], [358, 420]],
+    back(g, c, a) { const q = a.p; for (const [k, w] of [['#1b2729', 8], ['#b7c0ba', 3.4]]) line(g, new Path2D(`M396 208L${436 - q * 12} ${198 - q * 48}L${400} ${190 - q * 96}M${366} ${190 - q * 96}H436`), k, w); if (q > .1 && Math.sin(a.t * 19) > .5) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, 402, 92, 60, 60, '#ffe6b0', .9); g.restore(); } },
+    draw(g, c) {
+      part(g, 'M24 488H930Q912 526 884 530H60Q34 526 24 488Z', '#26363a', { y0: 488, y1: 530, hi: .2 }); for (const x of [84, 526]) part(g, rr(x, 502, 156, 34, 8), '#141f21', { lw: 0 });
+      const b = 'M12 500V238Q12 210 42 207H470C620 207 732 252 828 318C902 369 964 414 985 454Q992 480 966 494Q930 503 880 503H24Q12 503 12 500Z', st = c === CARS.train.color ? '#b9483a' : '#efe4cb'; paint(g, b, c, 10, 992, 206, 388, 503);
+      clipDo(g, b, () => { soft(g, 640, 236, 230, 14, '#fff8e8', .85, .28); line(g, 'M0 366H560C680 366 720 462 1000 474', st, 16); line(g, 'M0 384H550C660 386 706 478 960 490', '#d5a349', 4); line(g, 'M0 358H560C686 358 726 454 1000 466', '#fff4dc', 1.6, .6); });
+      part(g, 'M30 244H498Q524 246 530 276V312Q530 326 514 326H30Q22 326 22 316V254Q22 244 30 244Z', '#172629', { lw: 0 }); for (let i = 0; i < 5; i++) glass(g, rr(42 + i * 94, 256, 78, 58, 12), 42 + i * 94, 256, 120 + i * 94, 314, 1.5);
+      glass(g, 'M586 232C662 246 726 278 782 318C738 330 690 330 652 319C616 304 594 270 586 232Z', 586, 232, 782, 328, 7); seam(g, 'M548 212V488M12 470H700'); seam(g, 'M900 372C880 410 876 450 890 500', .8); crease(g, 'M700 340C780 372 880 420 976 456', .7); part(g, rr(558, 250, 20, 92, 6), mix(solid(c), '#0e2a33', .14), { y0: 250, y1: 342 });
+    },
+    front(g, c, a) { if (a.p > 0) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha *= a.p * .55; g.fillStyle = lg(g, 860, 0, 1250, 0, 'rgba(255,226,160,.75)', 'rgba(255,226,160,0)'); g.beginPath(); g.moveTo(862, 374); g.lineTo(1300, 300); g.lineTo(1300, 560); g.lineTo(872, 402); g.fill(); g.restore(); } }
+  },
+  plane: {
+    name: '小飞机', color: '#c9653c', rim: 'candy', horn: [494, 622], hi: '小飞机降落啦', fly: true, wheels: [[470, 520, 40], [760, 520, 40]], eyes: [[846, 326, 25, 21]], roof: [600, 176],
+    spots: [[480, 305], [570, 300], [655, 310], [118, 215]], hides: [[300, 310], [235, 300], [365, 300], [240, 350], [180, 312]],
+    draw(g, c) {
+      for (const [x, y] of [[470, 520], [760, 520]]) { line(g, `M${x + 24} 430L${x} ${y}`, '#1b2729', 13); line(g, `M${x + 22} 430L${x - 2} ${y}`, '#c9cec6', 5); }
+      paint(g, 'M96 306L42 160Q38 138 60 136H98Q120 138 134 158L250 268Z', c, 40, 250, 134, 230, 306); part(g, 'M50 182L43 162Q38 138 60 136H98Q118 138 130 154L154 182Z', '#efe4cb', { y0: 134, y1: 184 }); seam(g, 'M92 188L118 292', .8);
+      const b = 'M52 300C190 262 330 246 470 240C600 230 770 226 850 246C900 260 920 304 914 350C904 418 810 450 690 452C480 452 230 398 56 336Q34 316 52 300Z'; paint(g, b, c, 40, 925, 230, 352, 454); clipDo(g, b, () => { part(g, 'M0 352C240 384 560 398 940 372V480H0Z', '#efe4cb', { lw: 0 }); g.fillStyle = lg(g, 0, 370, 0, 456, 'rgba(8,34,46,.02)', 'rgba(8,34,46,.42)'); g.fillRect(0, 340, 940, 140); line(g, 'M0 352C240 384 560 398 940 372', '#d5a349', 4); });
+      soft(g, 760, 244, 110, 11, '#fff4dc', .85); soft(g, 330, 262, 120, 8, '#fff4dc', .6, -.05); part(g, 'M44 304H196Q216 314 198 326L72 338Q34 330 44 304Z', c, { y0: 300, y1: 340 });
+      part(g, 'M462 242C480 186 544 172 604 176C668 182 700 214 712 236Z', '#172629', { lw: 0 }); glass(g, 'M474 238C490 194 536 182 582 182V234Z', 474, 182, 582, 238, 2); glass(g, 'M592 182C654 184 686 210 700 233H592Z', 592, 182, 700, 233, 2);
+      part(g, 'M440 380C530 362 640 360 694 380C706 396 690 408 650 412L306 446Q270 446 286 424Z', c, { y0: 358, y1: 448 }); crease(g, 'M300 428L560 384', .9); seam(g, 'M420 436L452 386', .7); lamp(g, 296, 436, 7, 5, '#b8443a'); seam(g, 'M724 238C738 300 736 390 716 448M420 246V404'); for (let i = 0; i < 4; i++) { g.fillStyle = 'rgba(12,28,32,.6)'; g.fill(rr(752 + i * 16, 402 - i * 2, 7, 26, 3)); } for (let x = 250; x < 420; x += 20) circ(g, x, 384 + (x - 250) * .06, 1.8, 'rgba(12,30,34,.45)');
+      chrome(g, 'M900 274Q940 292 946 326Q940 360 904 384Q922 330 900 274Z', 274, 384); part(g, rr(556, 432, 40, 12, 5), '#26363a', { lw: 0 });
+    },
+    front(g, c, a) {
+      if (a.p > .05) { g.save(); g.globalAlpha *= .5; oval(g, 950, 328, 15, 146, 'rgba(240,228,200,.55)'); oval(g, 950, 328, 8, 146, 'rgba(160,120,80,.4)'); g.restore(); const k = 140 * Math.sin(a.t * 40); line(g, new Path2D(`M950 ${328 - k}L950 ${328 + k}`), '#8a5c39', 7, .7); }
+      else { part(g, 'M942 322C928 276 934 206 948 196C964 204 968 276 958 322Z', '#9a6a43', { y0: 196, y1: 322 }); part(g, 'M942 334C928 382 934 450 948 460C964 452 968 382 958 334Z', '#8a5c39', { y0: 334, y1: 460 }); line(g, 'M940 208H958M940 448H958', '#efe4cb', 5); }
+      part(g, 'M938 304Q974 312 976 328Q974 344 938 352Z', '#c9cec6', { y0: 302, y1: 354 });
+    }
+  }
+};
+for (const k in CARS) for (const f of ['back', 'front']) CARS[k][f] ||= none;
+const bodyArt = (g, car, c, a = NOA) => { car.back(g, c, a); car.draw(g, c); car.front(g, c, a); };
+const ORDER = ['sedan', 'fire', 'digger', 'police', 'bus', 'trash', 'train', 'plane'];
+
+/* ---------- 贴纸（珐琅徽章）、藏起来的图案、车顶饰 ---------- */
+const STK = { star: '星星', heart: '爱心', flower: '小花', bolt: '闪电', paw: '小爪印', rainbow: '彩虹', crown: '皇冠', dino: '小恐龙' };
+const STKS = Object.keys(STK);
+function stickerShape(g, k) {
+  if (k === 'star') { star(g, 0, 2, 40, 5, .52); return '#e0ae4a'; }
+  if (k === 'heart') { heart(g, 0, 2, 34); return '#bf5445'; }
+  if (k === 'flower') { g.beginPath(); for (let i = 0; i < 6; i++) { const a = i * TAU / 6; g.moveTo(Math.cos(a) * 22 + 16, Math.sin(a) * 22); g.arc(Math.cos(a) * 22, Math.sin(a) * 22, 16, 0, TAU); } return '#cf8e84'; }
+  if (k === 'bolt') { g.beginPath(); for (const [x, y] of [[8, -40], [-26, 6], [-4, 6], [-10, 40], [26, -8], [4, -8]]) g.lineTo(x, y); g.closePath(); return '#d9a23f'; }
+  if (k === 'paw') { g.beginPath(); for (const [x, y, r] of [[-26, -8, 10], [-10, -26, 11], [10, -26, 11], [26, -8, 10]]) { g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); } g.moveTo(22, 14); g.ellipse(0, 14, 22, 18, 0, 0, TAU); return '#76628c'; }
+  if (k === 'rainbow') { g.beginPath(); g.arc(0, 20, 40, Math.PI, 0); g.lineTo(14, 20); g.arc(0, 20, 14, 0, Math.PI, true); g.closePath(); return '#b9483a'; }
+  if (k === 'crown') { g.beginPath(); for (const [x, y] of [[-34, 26], [-38, -18], [-18, 0], [0, -32], [18, 0], [38, -18], [34, 26]]) g.lineTo(x, y); g.closePath(); return '#d9a444'; }
+  g.beginPath(); g.moveTo(-40, 16); g.quadraticCurveTo(-26, 12, -20, -2); g.quadraticCurveTo(-8, -18, 6, -10); g.quadraticCurveTo(4, -36, 24, -38); g.quadraticCurveTo(42, -36, 40, -20); g.quadraticCurveTo(38, -10, 26, -10); g.quadraticCurveTo(28, 12, 18, 18); g.lineTo(18, 34); g.lineTo(6, 34); g.lineTo(4, 22); g.lineTo(-8, 22); g.lineTo(-10, 34); g.lineTo(-22, 34); g.lineTo(-22, 20); g.quadraticCurveTo(-34, 24, -40, 16); g.closePath(); return '#5c8f6c';
+}
+
+const sticker = k => spr('st' + k, 116, 116, g => {
+  const c = stickerShape(g, k); g.save(); g.translate(1.5, 4); g.strokeStyle = 'rgba(10,28,34,.32)'; g.lineWidth = 15; g.stroke(); g.restore(); g.strokeStyle = '#f6eedd'; g.lineWidth = 13; g.stroke(); g.fillStyle = '#f6eedd'; g.fill(); g.save(); stickerShape(g, k); g.clip(); g.fillStyle = c; g.fillRect(-60, -60, 120, 120);
+  if (k === 'rainbow') RB.slice(0, 5).forEach((q, i) => { g.beginPath(); g.arc(0, 20, 38 - i * 5.2, Math.PI, 0); g.strokeStyle = q; g.lineWidth = 6; g.stroke(); });
+  g.fillStyle = lg(g, -20, -40, 20, 40, 'rgba(255,244,220,.5)', 'rgba(255,244,220,0)', 'rgba(20,34,40,.3)'); g.fillRect(-60, -60, 120, 120); g.restore();
+  if (k === 'flower') circ(g, 0, 0, 12, '#e3b75c'); if (k === 'crown') for (const [x, q] of [[-20, '#b9483a'], [0, '#3d7894'], [20, '#b9483a']]) circ(g, x, 16, 4.5, q); if (k === 'dino') { circ(g, 27, -26, 3.4, '#1c2a2e'); for (const [x, y] of [[-14, -4], [-3, -9], [-25, 6]]) circ(g, x, y, 4.5, '#d9b46a'); }
+});
+const CN = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+const hideArt = k => typeof k === 'number' ? spr('hn' + k, 116, 116, g => { circ(g, 1.5, 4, 43, 'rgba(10,28,34,.32)'); circ(g, 0, 0, 42, '#f6eedd'); g.strokeStyle = TEAL; g.lineWidth = 2.5; g.beginPath(); g.arc(0, 0, 35.5, 0, TAU); g.stroke(); g.font = `600 52px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = TEAL; g.fillText(k, 0, 3); }) : sticker(k);
+const TOPS = { siren: '警灯', duck: '小黄鸭', prop: '竹蜻蜓', bow: '蝴蝶结', ears: '兔耳朵' };
+// 车顶装饰，(0,0) 是车顶落点，往上画
+function topArt(g, k, t = 0, on = 0) {
+  if (k === 'siren') beacon(g, 0, 2, '#c05a3c', on && Math.sin(t * 12) > 0, 32);
+  if (k === 'duck') { part(g, 'M-48 -32Q-36 -10 -4 -46Q22 -52 40 -40Q50 -20 34 -4Q0 6 -26 -4Q-46 -12 -48 -32Z', '#dfae45', { y0: -50, y1: 2 }); part(g, 'M16 -80Q42 -80 43 -54Q42 -32 18 -31Q-7 -32 -8 -55Q-7 -79 16 -80Z', '#e6b952', { y0: -80, y1: -30 }); part(g, 'M38 -58Q58 -58 60 -50Q54 -43 38 -45Z', '#cf7440', { y0: -58, y1: -44 }); circ(g, 25, -60, 3.6, '#1c2a2e'); circ(g, 24, -61, 1.3, '#fff'); line(g, 'M-22 -24Q-4 -10 14 -24', '#8d6420', 3, .5); }
+  if (k === 'prop') { part(g, 'M-8 0L-4 -58H4L8 0Z', '#a97a4b', { y0: -58, y1: 0 }); const w = Math.max(on ? 6 : 34, Math.abs(52 * Math.cos(t * (on ? 26 : 2)))); part(g, new Path2D(`M0 -56Q${-w * .5} -72 ${-w} -64Q${-w * .6} -54 0 -58Q${w * .5} -72 ${w} -64Q${w * .6} -54 0 -56Z`), '#c99a62', { y0: -72, y1: -52 }); circ(g, 0, -61, 5, '#b9483a'); }
+  if (k === 'bow') { for (const s of [-1, 1]) { part(g, `M0 -28C${s * 18} -60 ${s * 54} -62 ${s * 52} -30C${s * 54} 0 ${s * 20} 0 0 -24Z`, '#b9574a', { y0: -60, y1: 0 }); line(g, `M${s * 8} -28Q${s * 26} -34 ${s * 40} -30`, '#5e1f1f', 3, .35); } part(g, rr(-10, -40, 20, 26, 8), '#c96a5a', { y0: -40, y1: -14 }); }
+  if (k === 'ears') { part(g, 'M-46 4Q-44 -18 0 -20Q44 -18 46 4Z', '#b9694c', { y0: -20, y1: 4 }); for (const s of [-1, 1]) { g.save(); g.translate(s * 20, -12); g.rotate(s * .14 + Math.sin(t * (on ? 9 : 2)) * .07); part(g, 'M-14 0C-23 -40 -15 -90 0 -90C15 -90 23 -40 14 0Z', '#ece2d0', { y0: -90, y1: 0 }); part(g, 'M-6 -10C-11 -40 -7 -70 0 -70C7 -70 11 -40 6 -10Z', '#d3a093', { lw: 0 }); g.restore(); } }
+}
+
+/* ---------- 车灯就是表情：镜头会看人，眼皮（车漆色灯罩）会垂下、眯起、睁大 ---------- */
+function drawEyes(g, car, c, f) {
+  const [x, y, ry, rx, rot = 0] = car.eyes[0], on = Math.max(f.glow, f.mood > .6 ? .35 : 0), sad = Math.max(0, -f.mood); g.save(); g.translate(x, y);
+  if (f.glow > 0) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, rx * .5, 0, ry * 4.4, ry * 3.4, '#ffdc98', f.glow * .8); g.restore(); }
+  g.rotate(rot); oval(g, 0, 1.5, rx + 6, ry + 6, 'rgba(8,20,24,.75)'); oval(g, 0, 0, rx + 4.5, ry + 4.5, lg(g, 0, -ry, 0, ry, '#fbf3e0', '#7d8c88', '#e2d8c2')); oval(g, 0, 0, rx + 1, ry + 1, '#101a1c');
+  g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, TAU); g.clip(); g.fillStyle = lg(g, -rx, -ry, rx, ry, mix('#93a8a4', '#fff2cf', clamp(on, 0, 1)), mix('#d9ddcf', '#fffaf0', clamp(on, 0, 1)), mix('#6f8683', '#f6d593', clamp(on, 0, 1))); g.fillRect(-rx, -ry, rx * 2, ry * 2);
+  const r = Math.min(rx, ry) * .66, lx = f.lx * rx * .26, ly = (f.ly + sad * .9) * ry * .2; circ(g, lx, ly, r, '#1a2b2f'); circ(g, lx, ly, r * .82, rg(g, lx - r * .2, ly - r * .2, r, '#4e7479', '#1c3338', '#0d191c')); circ(g, lx + r * .1, ly + r * .1, r * .36, mix('#e2ab4f', '#fff3cf', clamp(on, 0, 1))); circ(g, lx - r * .34, ly - r * .38, r * (.24 + sad * .12), '#fffaf0');
+  soft(g, -rx * .4, -ry * .6, rx * .8, ry * .4, '#ffffff', .55);
+  const C = mix(solid(c), '#75573b', Math.round(sad * 7) / 10), up = Math.max(f.blink, f.squint * .5, sad * .3, .06), low = f.joy ? .52 : f.squint * .3;
+  g.save(); g.rotate(-rot * .8 - sad * .5); g.fillStyle = lg(g, 0, -ry, 0, -ry + up * ry * 2, mix(C, '#fff0d2', .45), mix(C, '#0e2a33', .12)); g.beginPath(); g.moveTo(-60, -90); g.lineTo(60, -90); g.lineTo(60, -ry + up * ry * 2 - 3); g.quadraticCurveTo(0, -ry + up * ry * 2 + 5, -60, -ry + up * ry * 2 - 3); g.fill(); g.strokeStyle = 'rgba(8,20,24,.55)'; g.lineWidth = 2.4; g.stroke(); g.restore();
+  if (low > .02) { g.fillStyle = mix(C, '#0e2a33', .1); g.beginPath(); g.ellipse(0, ry * 2.1 - low * ry * 2, rx * 2, ry * 1.25, 0, 0, TAU); g.fill(); g.strokeStyle = 'rgba(8,20,24,.45)'; g.lineWidth = 2.4; g.stroke(); }
+  g.restore();
+}
+const FACE = { mood: 1, joy: false, lx: .2, ly: 0, blink: 0, squint: 0, glow: 0 };
+function drawHides(g, cfg) { const h = CARS[cfg.car].hides; (cfg.hide || []).forEach((k, i) => put(g, hideArt(k), h[i][0], h[i][1], cfg.hide.length > 2 ? .62 : .84)); }
+function drawTop(g, cfg, t, on, dy = 0) { if (!cfg.top) return; const [x, y] = CARS[cfg.car].roof; g.save(); g.translate(x, y + 9 + dy); topArt(g, cfg.top, t, on); g.restore(); }
+// 整辆车直接画（缩略图、相册、订单用）
+function drawCar(g, cfg, { a = NOA, face = FACE, ang = 0 } = {}) {
+  const car = CARS[cfg.car]; drawTop(g, cfg, a.t, a.p > 0); bodyArt(g, car, cfg.color, a); drawHides(g, cfg);
+  for (const w of car.wheels) wheel(g, w[0], w[1], w[2], cfg.rim, ang);
+  for (const s of cfg.st) put(g, sticker(s.k), s.x, s.y, .92); drawEyes(g, car, cfg.color, face);
+}
+const freshCfg = id => ({ car: id, color: CARS[id].color, rim: CARS[id].rim, top: null, st: [], hide: [] });
+
+/* ========== 4. 颜色与关卡 ========== */
+const COL = { red: ['#b9483a', '红色'], orange: ['#d5823f', '橙色'], yellow: ['#dcb152', '黄色'], green: ['#4f8163', '绿色'], blue: ['#33688c', '蓝色'], purple: ['#735a8c', '紫色'], pink: ['#cf8a86', '粉色'], rainbow: ['rainbow', '彩虹色'], white: ['#ebe4d5', '白色'], sky: ['#86b2bd', '天蓝色'] };
+const COLS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'rainbow'], MIXCOLS = ['red', 'yellow', 'blue', 'white'];
+const MIX = { 'blue+red': 'purple', 'red+yellow': 'orange', 'blue+yellow': 'green', 'red+white': 'pink', 'blue+white': 'sky' };
+const colKey = v => Object.keys(COL).find(k => COL[k][0] === v);
+const mixOf = (a, b) => MIX[[a, b].sort().join('+')] || b;
+// help：3 手把手 … 0 自己想；dirt：mud 泥 snow 雪 oil 油；want：顾客想要的样子
+const LV = [
+  { car: 'sedan', hide: ['star'], help: 3, tabs: 2 }, { car: 'fire', hide: [1], help: 3, tabs: 2 }, { car: 'digger', hide: ['heart'], help: 2, tabs: 3 }, { car: 'police', hide: [2], help: 2, tabs: 3 },
+  { car: 'bus', hide: [3], help: 2, tabs: 4 }, { car: 'trash', hide: ['flower'], help: 2, tabs: 4 }, { car: 'train', hide: [5], help: 2, tabs: 4 }, { car: 'plane', hide: ['paw'], help: 2, tabs: 4 },
+  { car: 'sedan', hide: [4], oil: 1, help: 2, tabs: 2, want: { color: 'blue' } }, { car: 'plane', hide: ['heart', 'heart'], help: 1, tabs: 2, want: { color: 'yellow', st: 'star' } }, { car: 'bus', hide: [6], snow: 1, help: 2, tabs: 3, want: { color: 'red', st: 'heart' } }, { car: 'digger', hide: [7], oil: 1, help: 1, tabs: 3, want: { color: 'green', st: 'flower' } },
+  { car: 'police', hide: ['star', 'star'], snow: 1, help: 1, tabs: 4, want: { color: 'purple', top: 'duck' } }, { car: 'fire', hide: [8], oil: 1, help: 1, tabs: 4, want: { color: 'pink', st: 'paw', top: 'bow' } }, { car: 'train', hide: ['bolt', 'bolt', 'bolt'], snow: 1, help: 1, tabs: 4, want: { color: 'green', st: 'dino', n: 2 } }, { car: 'trash', hide: [9], oil: 1, help: 1, tabs: 4, want: { color: 'orange', rim: 'star', top: 'prop' } },
+  { car: 'sedan', hide: ['star', 'star', 'star'], snow: 1, help: 1, tabs: 2, mix: 1, want: { color: 'orange', st: 'crown' } }, { car: 'digger', hide: [1, 2, 3], oil: 1, help: 0, tabs: 3, mix: 1, want: { color: 'purple', st: 'star', n: 2 } }, { car: 'fire', hide: ['heart', 'heart', 'heart', 'heart'], snow: 1, oil: 1, help: 0, tabs: 4, mix: 1, want: { color: 'green', rim: 'flower', st: 'bolt' } }, { car: 'police', hide: [2, 4, 6], snow: 1, help: 0, tabs: 4, mix: 1, want: { color: 'pink', top: 'ears', st: 'heart', n: 3 } },
+  { car: 'bus', hide: ['paw', 'paw', 'paw', 'paw', 'paw'], oil: 1, help: 0, tabs: 4, mix: 1, want: { color: 'purple', rim: 'candy', top: 'duck', st: 'rainbow' } }, { car: 'trash', hide: [7, 8, 9], snow: 1, oil: 1, help: 0, tabs: 4, mix: 1, want: { color: 'sky', rim: 'sun', st: 'flower', n: 3 } }, { car: 'plane', hide: ['star', 'star', 'star', 'star', 'star'], snow: 1, help: 0, tabs: 4, mix: 1, want: { color: 'green', rim: 'star', top: 'prop', st: 'dino', n: 2 } }, { car: 'train', hide: [5, 4, 3, 2, 1], snow: 1, oil: 1, help: 0, tabs: 4, mix: 1, want: { color: 'orange', rim: 'candy', top: 'bow', st: 'star', n: 4 } }
+];
+function randomLevel() {
+  const mixy = R() < .35, sts = pickOne(STKS), n = 1 + (R() * 3 | 0);
+  const want = { color: mixy ? pickOne(['orange', 'purple', 'green', 'pink', 'sky']) : pickOne(COLS), st: sts, n }; if (R() < .5) want.rim = pickOne(RIMS); if (R() < .5) want.top = pickOne(Object.keys(TOPS));
+  const car = pickOne(ORDER), k = pickOne(STKS), hn = 1 + (R() * 4 | 0); if (COL[want.color][0] === CARS[car].color) want.color = 'purple';
+  return { car, hide: R() < .5 ? [1 + (R() * 9 | 0)] : Array(hn).fill(k), snow: R() < .5, oil: R() < .5, help: 1, tabs: 4, mix: mixy, want, rand: 1 };
+}
+
+/* ========== 5. 工具造型（原点＝工作点）：黄铜、胡桃木、亚麻、海绵 ========== */
+const WOOD = '#8a5c39', BRASS = '#cf9f4e', NICK = '#b9c0b8';
+function gunArt(g) { // 高压水枪：喷嘴在左上
+  g.save(); g.rotate(.62);
+  part(g, 'M92 26Q106 80 124 106Q132 118 118 124L98 127Q88 126 84 114Q70 78 68 26Z', WOOD, { y0: 26, y1: 128 }); for (const y of [54, 72, 90]) line(g, `M${76 + (y - 54) * .2} ${y}L${98 + (y - 54) * .4} ${y - 3}`, '#3a2414', 2, .5); line(g, 'M78 40Q62 44 64 62Q67 74 80 68', '#1b2729', 5);
+  chrome(g, rr(0, -8, 64, 16, 5), -8, 8); part(g, 'M-14 -13H6Q14 -12 14 0Q14 12 6 13H-14Q-18 0 -14 -13Z', BRASS, { y0: -13, y1: 13 }); part(g, rr(44, -12, 9, 24, 3), BRASS, { y0: -12, y1: 12 });
+  part(g, 'M54 -22H122Q148 -20 148 4Q148 28 122 30H70Q54 30 52 16Z', '#2f656b', { y0: -22, y1: 30 }); part(g, rr(82, -11, 38, 9, 4), CREAM, { lw: 0 }); circ(g, 134, 4, 6, BRASS); g.restore();
+}
+function spongeArt(g) {
+  const d = 'M-64 -28Q-68 -48 -44 -47Q0 -53 46 -47Q68 -48 65 -26Q71 0 65 28Q66 48 44 46Q0 52 -46 46Q-68 48 -65 28Q-71 0 -64 -28Z'; soft(g, 6, 34, 86, 40, '#0e2a33', .4); part(g, d, '#dcb05c', { y0: -50, y1: 50, hi: .55 });
+  clipDo(g, d, () => { for (let i = 0; i < 80; i++) { const h = n => { const v = Math.sin(i * 12.9 + n * 78.2) * 43758.5; return v - Math.floor(v); }, x = h(1) * 136 - 68, y = h(2) * 100 - 50, r = 1.2 + h(3) ** 3 * 7; oval(g, x, y, r, r * .8, 'rgba(120,76,22,.5)'); oval(g, x + .8, y + 1.4, r * .7, r * .45, 'rgba(255,232,176,.5)'); } });
+  for (const [x, y, r] of [[-56, 40, 15], [-32, 48, 18], [-4, 51, 16], [22, 48, 18], [50, 41, 15], [-44, 54, 10], [10, 58, 9]]) { circ(g, x, y, r, rg(g, x - r * .3, y - r * .4, r * 1.4, [0, '#fffdf6'], [.6, '#eef3ee'], [1, '#b4c9ca'])); }
+}
+function showerArt(g) { // 花洒头朝左上
+  g.save(); g.translate(26, 20); g.rotate(.7); part(g, 'M40 -11H140Q152 -10 152 0Q152 10 140 11H40Z', WOOD, { y0: -11, y1: 11 }); part(g, rr(34, -13, 14, 26, 4), BRASS, { y0: -13, y1: 13 });
+  part(g, 'M-6 -50Q38 -42 42 0Q38 42 -6 50Q-18 0 -6 -50Z', NICK, { y0: -50, y1: 50, hi: .7, lo: .6 }); part(g, 'M-6 -51Q8 0 -6 51Q-22 52 -24 0Q-22 -52 -6 -51Z', '#e6e3d6', { y0: -52, y1: 52 }); for (const x of [-15, -8]) for (const y of [-36, -24, -12, 0, 12, 24, 36]) circ(g, x + Math.abs(y) * .05, y, 2.1, '#2b3c3f'); g.restore();
+}
+function towelArt(g) {
+  const d = 'M-70 -42Q-36 -52 0 -46Q40 -52 70 -40Q76 0 66 42Q34 53 2 46Q-38 53 -68 42Q-76 0 -70 -42Z'; soft(g, 6, 30, 90, 42, '#0e2a33', .4); part(g, d, '#e9dec6', { y0: -52, y1: 54, lo: .4 });
+  clipDo(g, d, () => { for (const x of [-48, 42]) { g.fillStyle = '#b9694c'; g.fillRect(x, -70, 9, 140); g.fillRect(x + 13, -70, 3, 140); } for (const [q, a] of [['#3a4a4a', .22], ['#fffaf0', .7]]) { line(g, 'M-90 6C-40 26 -10 20 14 2C40 -16 70 -8 96 4', q, 5, a); g.translate(0, -5); } g.strokeStyle = 'rgba(90,76,52,.13)'; g.lineWidth = 1.4; for (let i = -80; i < 80; i += 6) { g.beginPath(); g.moveTo(i, -60); g.lineTo(i + 3, 60); g.moveTo(-80, i); g.lineTo(80, i + 2); g.stroke(); } });
+}
+function dryerArt(g) { // 热风机：风口在左上
+  g.save(); g.rotate(.5); part(g, 'M84 26L108 106Q110 120 96 122H84Q74 122 70 110L58 26Z', WOOD, { y0: 26, y1: 122 }); part(g, 'M4 -21L52 -34Q136 -44 142 0Q136 44 52 34L4 21Z', '#e6dac2', { y0: -40, y1: 40 }); part(g, rr(-12, -24, 24, 48, 7), BRASS, { y0: -24, y1: 24 }); circ(g, 104, 0, 19, '#2b393b'); for (let i = -2; i < 3; i++) line(g, `M${92} ${i * 6}H${116}`, '#b9c0b8', 2, .7); part(g, rr(66, 40, 10, 18, 4), CORAL, { lw: 0 }); g.restore();
+}
+function canArt(g, c) { // 喷漆罐：喷嘴在左上
+  g.save(); g.translate(30, 26); g.rotate(.22); part(g, rr(-10, -32, 20, 18, 5), CREAM, { y0: -32, y1: -14 }); circ(g, -7, -24, 2.5, '#1b2729'); g.fillStyle = lg(g, -30, 0, 30, 0, '#8a9793', '#f3eddd', '#9fa9a3', '#5c6b69'); g.fill(P('M-29 12Q-27 -13 0 -14Q27 -13 29 12Z')); const d = rr(-32, 10, 64, 98, 9); g.fillStyle = c === 'rainbow' ? lg(g, 0, 10, 0, 108, ...RB) : c; g.fill(d); g.fillStyle = lg(g, -32, 0, 32, 0, [0, 'rgba(8,30,38,.35)'], [.24, 'rgba(255,244,220,.55)'], [.42, 'rgba(255,244,220,.04)'], [1, 'rgba(8,30,38,.45)']); g.fill(d); g.fillStyle = 'rgba(246,238,221,.92)'; g.fill(rr(-32, 46, 64, 26, 0)); circ(g, 0, 59, 7, solid(c)); g.restore();
+}
+function mudderArt(g) { // 一桶泥
+  g.strokeStyle = '#55625f'; g.lineWidth = 4; g.beginPath(); g.arc(0, -18, 48, Math.PI * 1.05, Math.PI * 1.95); g.stroke(); part(g, 'M-52 -20H52L40 58H-40Z', '#8fa09b', { y0: -20, y1: 58 }); line(g, 'M-47 6H47M-43 34H43', '#3a4a4a', 2.4, .5); oval(g, 0, -20, 53, 13, '#5b6a67'); oval(g, 0, -20, 48, 10, '#4a3323'); part(g, 'M-44 -20Q-34 -40 -10 -36Q14 -48 30 -32Q46 -30 45 -18Q46 6 34 8Q26 6 26 -10Q0 -4 -20 -11Q-26 12 -34 12Q-42 6 -44 -20Z', '#6d4e33', { y0: -44, y1: 14 });
+}
+const TOOL = {
+  gun: { art: gunArt, ox: -62, oy: -56, name: '水枪', layer: 'mud', tip: [22, 24] }, dryer: { art: dryerArt, ox: -58, oy: -50, name: '热风机', layer: 'snow', tip: [34, 26] },
+  sponge: { art: spongeArt, ox: 0, oy: 0, name: '海绵', layer: 'foam' }, shower: { art: showerArt, ox: -58, oy: -48, name: '花洒', layer: 'foam', tip: [40, 40] }, towel: { art: towelArt, ox: 0, oy: 0, name: '毛巾', layer: 'wet' },
+  mudder: { art: mudderArt, ox: 0, oy: 0, name: '泥巴' }, can: { ox: -30, oy: -30, name: '喷漆' }
+};
+const toolSpr = (k, c) => k === 'can' ? spr('can' + c, 260, 260, g => { g.translate(-30, -56); canArt(g, c); }) : spr('tool' + k, 300, 300, g => { g.translate(TOOL[k].ox, TOOL[k].oy); TOOL[k].art(g); });
+
+/* ---------- 泡沫、水珠、手 ---------- */
+const PUFFS = 6;
+// 一团泡沫：先有整体的受光体积，再在表面和边缘长出大小不一的小泡
+const puff = i => spr('puff' + i, 160, 160, g => {
+  const rn = k => { const v = Math.sin(k * 91.7 + i * 13.3) * 43758.5; return v - Math.floor(v); }, lobes = []; for (let j = 0; j < 9; j++) { const a = j * 2.4 + i, d = j ? 30 + rn(j) * 10 : 0; lobes.push([Math.cos(a) * d, Math.sin(a) * d * .85, j ? 20 + rn(j + 20) * 12 : 34]); }
+  g.globalAlpha = .28; for (const [x, y, r] of lobes) circ(g, x + 5, y + 9, r + 3, '#3f6469'); g.globalAlpha = 1; for (const [x, y, r] of lobes) circ(g, x, y, r + 1.5, '#b3c8c8');
+  for (let j = 0; j < 26; j++) { const a = rn(j + 40) * TAU, d = 48 + rn(j + 70) * 12, r = 3 + rn(j + 90) * 6; circ(g, Math.cos(a) * d, Math.sin(a) * d * .86, r, '#d3dfdc'); circ(g, Math.cos(a) * d - r * .2, Math.sin(a) * d * .86 - r * .25, r * .72, '#f7f4ea'); }
+  for (const [x, y, r] of lobes) circ(g, x, y, r, rg(g, x - r * .35, y - r * .45, r * 1.5, [0, '#fffdf6'], [.55, '#f8f5eb'], [.85, 'rgba(226,234,229,.9)'], [1, 'rgba(196,214,213,.6)']));
+  g.save(); g.globalCompositeOperation = 'source-atop'; soft(g, -26, -34, 66, 54, '#fffaf0', .8); soft(g, 30, 42, 62, 44, '#7d9fa3', .42); soft(g, 6, 56, 50, 22, '#e9b98a', .22); g.restore();
+  for (let j = 0; j < 46; j++) { const a = rn(j + 120) * TAU, d = Math.sqrt(rn(j + 170)) * 50, x = Math.cos(a) * d, y = Math.sin(a) * d * .86, r = 2 + rn(j + 220) ** 2 * 10; g.strokeStyle = 'rgba(96,136,140,.3)'; g.lineWidth = 1.1; g.beginPath(); g.arc(x, y, r, -.4, 2.4); g.stroke(); g.fillStyle = 'rgba(255,255,250,.9)'; g.beginPath(); g.ellipse(x - r * .3, y - r * .36, r * .34, r * .2, -.7, 0, TAU); g.fill(); }
+}, 1.6);
+const bubbleSpr = spr('bubble', 120, 120, g => {
+  circ(g, 0, 0, 54, rg(g, 0, 0, 54, [0, 'rgba(255,250,235,.02)'], [.76, 'rgba(214,236,230,.1)'], [.92, 'rgba(244,206,164,.34)'], [1, 'rgba(196,232,228,.75)'])); g.lineWidth = 1.6; g.strokeStyle = 'rgba(255,252,240,.8)'; g.beginPath(); g.arc(0, 0, 53, 0, TAU); g.stroke();
+  for (const [c, a, b] of [['rgba(232,160,120,.4)', .1, 1.2], ['rgba(236,214,140,.4)', 1.1, 2], ['rgba(120,180,184,.45)', 1.9, 2.9]]) { g.strokeStyle = c; g.lineWidth = 5; g.beginPath(); g.arc(0, 0, 48, a, b); g.stroke(); }
+  g.fillStyle = 'rgba(255,252,240,.8)'; g.beginPath(); g.ellipse(-24, -28, 13, 6, -.75, 0, TAU); g.fill(); circ(g, 27, 29, 3, 'rgba(255,252,240,.7)');
+});
+const glint = spr('glint', 120, 120, g => { circ(g, 0, 0, 34, rg(g, 0, 0, 34, 'rgba(255,255,255,.95)', 'rgba(255,226,160,.3)', 'rgba(255,255,255,0)')); star(g, 0, 0, 56, 4, .13); g.fillStyle = '#fff'; g.fill(); star(g, 0, 0, 28, 4, .22, 0); g.fill(); });
+const mist = spr('mist', 160, 160, g => circ(g, 0, 0, 78, rg(g, 0, 0, 78, 'rgba(255,255,255,.55)', 'rgba(240,250,255,.22)', 'rgba(255,255,255,0)')), 1);
+const handSpr = spr('hand', 150, 170, g => { g.translate(6, 0); const d = 'M-22 -70Q-22 -81 -11 -81Q0 -81 0 -70V-22Q3 -30 13 -30Q24 -30 24 -18V-12Q27 -20 36 -19Q45 -18 45 -8V-2Q48 -8 55 -6Q63 -4 63 8Q66 42 50 78H-12Q-24 50 -46 22Q-56 9 -45 1Q-35 -4 -22 9Z'; for (let i = 3; i > 0; i--) { g.save(); g.translate(5, 8); line(g, d, 'rgba(8,28,34,.13)', i * 6); g.restore(); } part(g, d, '#f2dfc4', { y0: -80, y1: 84, lo: .3 }); line(g, 'M24 -8V6M45 0V11', '#8a6a4a', 2.6, .5); part(g, rr(-20, 68, 76, 16, 4), '#b9694c', { y0: 68, y1: 84 }); });
+// 擦除刷：边缘不规则
+const BR = [0, 1, 2].map(i => spr('br' + i, 200, 200, g => { g.filter = 'none'; for (const [k, al] of [[1, .4], [.965, 1]]) { g.globalAlpha = al; g.beginPath(); for (let a = 0; a < 40; a++) { const q = a / 40 * TAU, r = (92 + 5 * Math.sin(q * 5 + i) + 4 * Math.sin(q * 9 + i * 2)) * k; g.lineTo(Math.cos(q) * r, Math.sin(q) * r); } g.fillStyle = '#000'; g.fill(); } }, 1));
+
+/* ========== 6. 车身图层：泥、雪、油、泡沫、水珠、旧漆 ========== */
+const LX = -50, LY = -70, LW = 1100, LH = 660, LS = 1.4, CELL = 25, GW = LW / CELL, GH = Math.ceil(LH / CELL);
+function layer(name) { const c = mk(LW * LS, LH * LS), g = c.getContext('2d'); g.setTransform(LS, 0, 0, LS, -LX * LS, -LY * LS); return { name, c, g, grid: new Uint8Array(GW * GH), total: 0, left: 0, alpha: 1, fade: false, used: false }; }
+const L = {}; for (const n of ['body', 'old', 'mask', 'mud', 'snow', 'oil', 'foam', 'wet', 'tmp', 'wetFull', 'core', 'shade', 'mudFull']) L[n] = layer(n);
+const ERASE = ['mud', 'snow', 'foam', 'wet', 'old'];
+let inside = new Uint8Array(GW * GH), insideN = 0;
+const cellX = i => LX + (i % GW + .5) * CELL, cellY = i => LY + ((i / GW | 0) + .5) * CELL;
+const wipe = l => { l.g.save(); l.g.setTransform(1, 0, 0, 1, 0, 0); l.g.globalCompositeOperation = 'source-over'; l.g.globalAlpha = 1; l.g.clearRect(0, 0, l.c.width, l.c.height); l.g.restore(); l.grid.fill(0); l.left = l.total = 0; l.alpha = 1; l.fade = false; l.used = false; };
+const blit = (l, src, op = 'source-over', al = 1) => { l.g.save(); l.g.setTransform(1, 0, 0, 1, 0, 0); l.g.globalCompositeOperation = op; l.g.globalAlpha = al; l.g.drawImage(src.c, 0, 0); l.g.restore(); };
+const smallMask = mk(GW, GH), smg = smallMask.getContext('2d', { willReadFrequently: true });
+function buildBody() { const cfg = G.cfg; wipe(L.body); bodyArt(L.body.g, CARS[cfg.car], cfg.color); brush(L.body.g, LX, LY, LW, LH); }
+function buildCore() { wipe(L.core); CARS[G.cfg.car].draw(L.core.g, G.cfg.color); brush(L.core.g, LX, LY, LW, LH); }
+function buildMask() {
+  wipe(L.mask); blit(L.mask, L.body); for (const w of CARS[G.cfg.car].wheels) wheel(L.mask.g, w[0], w[1], w[2], 'steel', 0);
+  smg.clearRect(0, 0, GW, GH); smg.drawImage(L.mask.c, 0, 0, GW, GH); const d = smg.getImageData(0, 0, GW, GH).data; insideN = 0;
+  for (let i = 0; i < GW * GH; i++) insideN += inside[i] = d[i * 4 + 3] > 130 && cellY(i) < 556 ? 1 : 0;
+  wipe(L.shade); L.shade.g.fillStyle = lg(L.shade.g, 0, 90, 0, 560, 'rgba(8,30,38,0)', 'rgba(8,30,38,.5)', 'rgba(8,30,38,.95)'); L.shade.g.fillRect(LX, LY, LW, LH); blit(L.shade, L.mask, 'destination-in');
+}
+function fillGrid(l, zone) { l.total = 0; for (let i = 0; i < l.grid.length; i++) l.total += l.grid[i] = inside[i] && (!zone || zone(cellX(i), cellY(i))) ? 1 : 0; l.left = l.total; l.used = true; }
+const MUD = { dark: '#35251a', mid: '#644630', light: '#8a6747', spec: 'rgba(255,232,196,.6)', film: '#8d7250', fa: .66 }, SNOW = { dark: '#7f9ea8', mid: '#d3e0e1', light: '#fbf8ef', spec: 'rgba(255,253,244,.95)', film: '#e2e8e2', fa: .74 };
+// 厚涂泥巴：深色托底 → 主体 → 亮面 → 高光，圆互相融成一片
+function paintGoo(l, pal, zone, n) {
+  const g = l.g, cells = []; for (let i = 0; i < inside.length; i++) if (inside[i] && (!zone || zone(cellX(i), cellY(i)))) cells.push(i);
+  wipe(L.tmp); for (const i of cells) circ(L.tmp.g, cellX(i), cellY(i), 25, pal.film); blit(l, L.tmp, 'source-over', pal.fa);
+  rimLine(l, pal.dark, zone);
+  const b = []; for (let k = 0; k < n; k++) { const i = pickOne(cells), x = cellX(i), y = cellY(i), r = 16 + R() * 30; b.push([x, y, r]); for (let j = 0; j < 4; j++) { const a = R() * TAU, q = r * (.55 + R() * .8); b.push([x + Math.cos(a) * q, y + Math.sin(a) * q * .8, r * (.35 + R() * .45)]); } if (R() < .6) { const len = 24 + R() * 60, dx = x + (R() - .5) * r, w = 6 + R() * 7; for (let q = 0; q < len; q += 5) b.push([dx, y + r * .6 + q, w * (q > len - 12 ? 1.25 : 1)]); } }
+  g.globalAlpha = .3; for (const [x, y, r] of b) circ(g, x + 5, y + 9, r + 4, pal.dark); g.globalAlpha = 1; for (const [x, y, r] of b) circ(g, x + 1.5, y + 3.5, r + .5, pal.dark);
+  for (const [x, y, r] of b) circ(g, x, y, r, pal.mid);
+  for (const [x, y, r] of b) soft(g, x - r * .16, y - r * .3, r * .95, r * .8, pal.light, .62);
+  for (const [x, y, r] of b) if (r > 13) soft(g, x + r * .2, y + r * .5, r * .75, r * .45, pal.dark, .4);
+  for (const [x, y, r] of b) if (r > 17 && R() < .55) { const a = -2.5 + R() * .5; g.strokeStyle = pal.spec; g.lineCap = 'round'; g.lineWidth = 1.6 + R() * 2; g.beginPath(); g.arc(x, y, r * .74, a, a + .5 + R() * .5); g.stroke(); }
+  g.save(); g.globalCompositeOperation = 'source-atop'; for (let k = 0; k < 2600; k++) { g.fillStyle = R() < .5 ? pal.dark : pal.spec; g.globalAlpha = .1 + R() * .25; const q = .8 + R() * 1.8; g.fillRect(LX + R() * LW, LY + R() * LH, q, q); } g.restore();
+  for (let k = 0; k < n * 3; k++) { const i = pickOne(cells); circ(g, cellX(i) + R() * 20, cellY(i) + R() * 20, 1.2 + R() * 2.6, R() < .5 ? pal.dark : pal.light); }
+  blit(l, L.mask, 'destination-in'); fillGrid(l, zone);
+}
+// 蒙了灰的车也要看得清外形：用遮罩错位相减，描一圈边
+function rimLine(l, col, zone) {
+  const a = L.tmp, w = 7 * LS, c = mk(a.c.width, a.c.height), q = c.getContext('2d'); q.drawImage(L.mask.c, 0, 0); q.globalCompositeOperation = 'destination-in'; for (const [x, y] of [[w, 0], [-w, 0], [0, w], [0, -w]]) q.drawImage(L.mask.c, x, y);
+  wipe(a); a.g.fillStyle = col; for (let i = 0; i < inside.length; i++) if (!zone || zone(cellX(i), cellY(i))) a.g.fillRect(cellX(i) - 13, cellY(i) - 13, 26, 26);
+  blit(a, L.mask, 'destination-in'); a.g.save(); a.g.setTransform(1, 0, 0, 1, 0, 0); a.g.globalCompositeOperation = 'destination-out'; a.g.drawImage(c, 0, 0); a.g.restore(); blit(l, a, 'source-over', .34);
+}
+function paintOil() { const l = L.oil, g = l.g; l.used = true; for (let k = 0; k < 7; k++) { let i; do i = R() * inside.length | 0; while (!inside[i]); const x = cellX(i), y = cellY(i), r = 24 + R() * 20; const q = []; for (let j = 0; j < 7; j++) q.push([x + (R() - .5) * r * 2.2, y + (R() - .5) * r * 1.4, r * (.4 + R() * .5)]); for (const [a, b, c] of q) circ(g, a + 2, b + 3, c + 1, '#0c1416'); for (const [a, b, c] of q) circ(g, a, b, c, '#22282c'); for (const [a, b, c] of q) oval(g, a - c * .3, b - c * .35, c * .4, c * .2, 'rgba(150,170,164,.5)', -.4); } blit(l, L.mask, 'destination-in'); }
+function buildWetFull() {
+  wipe(L.wetFull); const g = L.wetFull.g; g.fillStyle = 'rgba(128,156,158,.46)'; g.fillRect(LX, LY, LW, LH);
+  for (let k = 0; k < 330; k++) {
+    let i; do i = R() * inside.length | 0; while (!inside[i]); const x = cellX(i) + (R() - .5) * 25, y = cellY(i) + (R() - .5) * 25, r = R() < .2 ? 11 + R() * 8 : 3 + R() * 7, h = r * (1.05 + R() * .35);
+    if (r > 10 && R() < .6) { g.strokeStyle = 'rgba(236,240,228,.26)'; g.lineWidth = r * .7; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y - 30 - R() * 40); g.lineTo(x, y); g.stroke(); }
+    oval(g, x + 1, y + 2, r + 1.5, h + 1.5, 'rgba(10,34,40,.46)'); oval(g, x, y, r, h, lg(g, 0, y - h, 0, y + h, 'rgba(92,120,124,.6)', 'rgba(196,212,206,.6)', 'rgba(255,248,230,.95)')); oval(g, x - r * .32, y - h * .4, r * .3, h * .2, '#fff', -.4);
+  }
+  blit(L.wetFull, L.mask, 'destination-in');
+}
+// 在 (x,y) 擦掉半径 r；返回新清掉的格子数
+function erase(l, x, y, r) {
+  if (!l.used || l.fade) return 0;
+  const g = l.g, b = BR[R() * 3 | 0]; g.globalCompositeOperation = 'destination-out'; put(g, b, x, y, r / 92); g.globalCompositeOperation = 'source-over';
+  let n = 0; eachCell(x, y, r * .86, i => { if (l.grid[i]) { l.grid[i] = 0; l.left--; n++; } }); return n;
+}
+function eachCell(x, y, r, fn) {
+  const x0 = Math.max(0, (x - r - LX) / CELL | 0), x1 = Math.min(GW - 1, (x + r - LX) / CELL | 0), y0 = Math.max(0, (y - r - LY) / CELL | 0), y1 = Math.min(GH - 1, (y + r - LY) / CELL | 0);
+  for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const k = j * GW + i, dx = cellX(k) - x, dy = cellY(k) - y; if (dx * dx + dy * dy < r * r) fn(k); }
+}
+const nearCar = (x, y, r = 40) => { let ok = false; eachCell(x, y, r, i => { if (inside[i]) ok = true; }); return ok; };
+// 泡沫：先是一团会长大的泡泡，长好后烤进图层
+const live = [];
+function addFoam(x, y, r, delay = 0) {
+  if (!nearCar(x, y, 30)) return 0; const l = L.foam; l.used = true; l.fade = false; l.alpha = 1;
+  live.push({ x: x + (R() - .5) * 40, y: y + (R() - .5) * 40, s: r / 70 * (.8 + R() * .45), t: -delay, k: R() * PUFFS | 0 });
+  let n = 0; eachCell(x, y, r * .95, i => { if (inside[i] && !l.grid[i]) { l.grid[i] = 1; l.left++; n++; } }); l.total = insideN;
+  if (L.oil.used) { L.oil.g.globalCompositeOperation = 'destination-out'; put(L.oil.g, BR[0], x, y, r * .8 / 92); L.oil.g.globalCompositeOperation = 'source-over'; }
+  return n;
+}
+// 把整层画好的 full 在 (x,y) 揭开一块，边缘是不规则的泥点
+function revealAt(l, full, x, y, r) {
+  const g = l.g; g.save(); g.beginPath(); const o = R() * 9; for (let i = 0; i <= 30; i++) { const a = i / 30 * TAU, q = r * (.9 + .1 * Math.sin(a * 5 + o) + .06 * Math.sin(a * 9 + o * 2)); g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } for (let i = 0; i < 3; i++) { const a = R() * TAU, d = r * (1.05 + R() * .3), q = 4 + R() * 9; g.moveTo(x + Math.cos(a) * d + q, y + Math.sin(a) * d); g.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, q, 0, TAU); }
+  g.clip(); g.clearRect(LX, LY, LW, LH); g.drawImage(full.c, LX, LY, LW, LH); g.restore(); l.used = true; l.fade = false; l.alpha = 1; l.total = insideN; eachCell(x, y, r * .9, i => { if (inside[i] && !l.grid[i]) { l.grid[i] = 1; l.left++; } });
+}
+/* ========== 7. 声音 ========== */
+const A = { ready: false, loops: {}, music: null };
+function audioInit() {
+  if (A.ready || !Kit.ctx) return; A.ready = true; const c = Kit.ctx, buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = R() * 2 - 1;
+  const mkLoop = (type, freq, q, extra) => { const n = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); n.buffer = buf; n.loop = true; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = 0; n.connect(f).connect(g).connect(Kit.out); n.start(); if (extra) { const o = c.createOscillator(), og = c.createGain(); o.type = 'triangle'; o.frequency.value = extra; og.gain.value = .25; o.connect(og).connect(g); o.start(); } return { g, f }; };
+  A.loops = { gun: mkLoop('highpass', 2600, .4), shower: mkLoop('bandpass', 2100, .5), sponge: mkLoop('bandpass', 620, 2.2), towel: mkLoop('bandpass', 1300, 1), dryer: mkLoop('lowpass', 900, .6, 130), can: mkLoop('highpass', 4800, .7), drive: mkLoop('lowpass', 260, 1.2, 62) };
+  A.music = c.createGain(); A.music.gain.value = .5; A.music.connect(Kit.out); A.next = c.currentTime + .1; A.step = 0; setInterval(musicTick, 120);
+}
+const LV_VOL = { gun: .11, shower: .13, sponge: .28, towel: .05, dryer: .16, can: .1, drive: .3 };
+function loopVol(k, v) { const l = A.loops[k]; if (l) l.g.gain.setTargetAtTime(v * LV_VOL[k], Kit.ctx.currentTime, .05); }
+// 轻快的木琴小曲
+const CH = [[60, 64, 67], [57, 60, 64], [65, 69, 72], [67, 71, 74], [60, 64, 67], [64, 67, 71], [65, 69, 72], [67, 71, 74]], MEL = [[76, 0, 79, 0, 84, 0, 79, 76], [72, 0, 76, 0, 81, 0, 76, 0], [77, 0, 81, 84, 0, 81, 77, 0], [74, 0, 79, 0, 83, 79, 74, 0], [76, 79, 0, 84, 0, 88, 84, 0], [83, 0, 79, 0, 76, 0, 79, 0], [81, 0, 77, 0, 81, 84, 81, 77], [79, 0, 74, 0, 79, 0, 0, 0]];
+function note(m, t, d, v, type = 'sine') { const c = Kit.ctx, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = 440 * 2 ** ((m - 69) / 12); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(A.music); o.start(t); o.stop(t + d + .03); }
+function musicTick() {
+  const c = Kit.ctx; if (!c || c.state !== 'running') return; if (A.next < c.currentTime) A.next = c.currentTime + .05;
+  while (A.next < c.currentTime + .3) { const s = A.step++, bar = (s >> 3) % 8, i = s % 8, ch = CH[bar], t = A.next, soft = (s >> 6) % 3 === 2;
+    if (i % 4 === 0) note(ch[0] - 24, t, .4, .13, 'triangle'); if (i % 2 === 1) for (const m of ch) note(m, t, .16, .022, 'triangle'); const m = MEL[bar][i]; if (m && !soft) { note(m, t, .34, .06); note(m + 12, t, .12, .014); } A.next += .235; }
+}
+const popSnd = () => { const f = pickOne([523, 587, 659, 784, 880]); Kit.tone({ freq: f, to: f * 2.1, d: .07, v: .2 }); Kit.noise({ d: .03, v: .1, freq: 3400 }); };
+const squeak = up => { const f = 1050 + R() * 500; Kit.tone({ freq: up ? f : f * 1.35, to: up ? f * 1.4 : f, d: .09, v: .05, type: 'triangle' }); };
+const honk = car => { const h = CARS[car].horn; for (const t of [0, .2]) for (const f of h) Kit.tone({ freq: f, d: t ? .28 : .1, t, v: .09, type: 'square' }); };
+const shine = () => [1319, 1568, 2093, 2637].forEach((f, i) => Kit.tone({ freq: f, t: i * .055, d: .5, v: .09 }));
+
+/* ========== 8. 粒子 ========== */
+const PN = 420, pts = Array.from({ length: PN }, () => ({ on: false, k: 0, x: 0, y: 0, vx: 0, vy: 0, r: 0, life: 0, max: 1, c: '', rot: 0 })); let pi = 0;
+function emit(k, x, y, vx, vy, r, life, c = '') { const p = pts[pi = (pi + 1) % PN]; p.on = true; p.k = k; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.r = r; p.life = p.max = life; p.c = c; p.rot = R() * TAU; }
+const burst = (x, y, n, c) => { for (let i = 0; i < n; i++) { const a = R() * TAU, s = (120 + R() * 280) * V.s; emit(3, x, y, Math.cos(a) * s, Math.sin(a) * s, (14 + R() * 22) * V.s, .5 + R() * .5, c); } };
+const floats = [];   // 飘着的泡泡，可以戳
+function addBubble(x, y, r) { if (floats.length < 26) floats.push({ x, y, r, t: R() * 9, vx: (R() - .5) * 40, vy: -30 - R() * 40, born: 0 }); }
+function popBubble(i) { const b = floats[i]; floats.splice(i, 1); popSnd(); emit(5, b.x, b.y, 0, 0, b.r, .28); for (let k = 0; k < 9; k++) { const a = k / 9 * TAU; emit(0, b.x + Math.cos(a) * b.r * .8, b.y + Math.sin(a) * b.r * .8, Math.cos(a) * 170, Math.sin(a) * 170 - 60, 4 + R() * 3, .5); } G.pops++; }
+function drawParts(g, dt) {
+  const floor = V.gy + 26 * V.s;
+  for (const p of pts) {
+    if (!p.on) continue; if ((p.life -= dt) <= 0) { p.on = false; continue; } const q = p.life / p.max; p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.k === 0 || p.k === 1) { p.vy += 1100 * dt; if (p.y > floor && p.vy > 0) { if (p.k === 0 && R() < .4) emit(5, p.x, floor + R() * 20, 0, 0, 9 * V.s, .3, 'f'); p.on = false; continue; } g.lineCap = 'round'; g.globalAlpha = Math.min(1, q * 2.4); g.strokeStyle = p.k ? '#59402b' : 'rgba(226,238,232,.8)'; g.lineWidth = p.r * (p.k ? .62 : .5); const tx = p.x - p.vx * .026, ty = p.y - p.vy * .026; g.beginPath(); g.moveTo(tx, ty); g.lineTo(p.x, p.y); g.stroke(); }
+    else if (p.k === 2) { p.vy += 380 * dt; if (p.y > floor) { p.y = floor; p.vy = 0; p.vx = 0; } g.globalAlpha = Math.min(1, q * 2); put(g, puff(p.rot * 5 | 0 % PUFFS), p.x, p.y, p.r / 70); }
+    else if (p.k === 3) { p.vx *= .95; p.vy *= .95; g.globalAlpha = Math.min(1, q * 1.6); put(g, glint, p.x, p.y, p.r / 60 * (.5 + .5 * Math.sin(q * 9))); }
+    else if (p.k === 4) { g.globalAlpha = q * .55; put(g, mist, p.x, p.y, p.r * (1.6 - q * .7) / 80); }
+    else if (p.k === 5) { g.globalAlpha = q; g.strokeStyle = 'rgba(255,248,230,.75)'; g.lineWidth = 2 * q + .6; g.beginPath(); g.ellipse(p.x, p.y, p.r * (1.5 - q * .5), p.r * (1.5 - q * .5) * (p.c === 'f' ? .35 : 1), 0, 0, TAU); g.stroke(); }
+    else { p.vy += 420 * dt; p.rot += dt * 4; g.globalAlpha = Math.min(1, q * 3); g.save(); g.translate(p.x, p.y); g.rotate(Math.sin(p.rot) * .5); put(g, sticker(p.c), 0, 0, p.r / 58); g.restore(); }
+    g.globalAlpha = 1;
+  }
+}
+
+/* ========== 9. 画面布局与背景 ========== */
+const V = { W: 0, H: 0, s: 1, port: false, th: 0, gy: 0, fy: 0, cs: 1 }; let bg = null, bgT = null;
+const el = document.getElementById('c');
+const G = { scene: 'title', stage: '', lv: 0, L: LV[0], cfg: freshCfg('sedan'), tool: null, tab: 'color', x: 0, dir: 0, bounce: 0, t: 0, st: 0, idle: 0, hintN: 0, wrong: 0, mood: -1, squint: 0, look: [0, 0], blink: 0, pops: 0, party: 0, ang: 0, found: [], page: 0, albumPage: 0, ui: [], free: false, trayTools: [], flash: 0, sweep: -1, photo: null, egg: { duck: 0, bird: 0, sign: 0, roll: 0, cust: 0, soap: 0 }, zoom: null };
+const g = Kit.canvas(el, (w, h) => { V.W = w; V.H = h; layout(); });
+function layout() {
+  const { W, H } = V; V.port = H > W * 1.05; V.s = V.port ? Math.min(W / 820, H / 1100) : Math.min(W / 1180, H / 820); const s = V.s;
+  V.th = Math.max(104, 146 * s); V.gy = H - V.th - (V.port ? 180 : 62) * s; V.fy = V.gy - 74 * s; V.cs = Math.min(W * (V.port ? .95 : .76) / 1000, (V.gy - 62 * s) / 545);
+  const top = V.port ? 118 * s : 24 * s; V.pane = V.port ? [58 * s, top, W - 116 * s, V.fy - top - 150 * s] : [W * .1, top, W * .8, V.fy - top - 126 * s]; const [ax, ay, aw, ah] = V.pane; V.bar = ay + (V.port ? 120 : 82) * s; V.bx = ax + aw * (V.port ? .62 : .43);
+  V.win = [ax + 16 * s, ay + (V.port ? 190 : 96) * s, 176 * s, 200 * s]; V.want = V.port ? [ax + 230 * s, V.bar + 34 * s, 330 * s, 244 * s] : [V.win[0] + 186 * s, 48 * s, 246 * s, 190 * s]; V.shelf = [ax + aw - 206 * s, V.bar + (V.port ? 128 : 112) * s, 184 * s]; V.sign = [W * (V.port ? .5 : .615), (V.port ? 74 : 62) * s];
+  paintBg(); rebuildUI();
+}
+function paintBg() { // 傍晚的洗车间：深青釉面砖，大窗外是起雾的山坡和低低的太阳
+  const { W, H, s, fy } = V, k = Math.min(devicePixelRatio || 1, 2); bg = mk(W * k, H * k); const q = bg.getContext('2d'); q.scale(k, k); let sd = 11; const rnd = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+  q.fillStyle = lg(q, 0, 0, W * .3, fy, '#1b3c43', '#2b565a', '#234c50'); q.fillRect(0, 0, W, fy); const tw = 34 * s, th = 68 * s;
+  for (let y = fy - th, j = 0; y > -th; y -= th, j++) for (let x = -(j % 2) * tw / 2; x < W; x += tw) { const v = rnd(); q.fillStyle = v < .5 ? `rgba(168,206,196,${v * .2})` : `rgba(4,22,28,${(v - .5) * .4})`; q.fill(P2(x + 1.5, y + 1.5, tw - 3, th - 3, 3 * s)); q.fillStyle = lg(q, x, y, x + tw, y + th * .7, `rgba(255,236,200,${.05 + v * .13})`, 'rgba(255,236,200,0)'); q.fill(P2(x + 3, y + 3, tw - 6, th * .5, 3 * s)); }
+  // 窗
+  const [ax, ay, aw, ah] = V.pane, bx = ax + aw, by = ay + ah; q.save(); q.shadowColor = 'rgba(4,18,22,.6)'; q.shadowBlur = 30 * s; q.fillStyle = '#14262a'; q.fill(P2(ax - 9 * s, ay - 9 * s, aw + 18 * s, ah + 18 * s, 8 * s)); q.restore(); q.save(); q.beginPath(); q.rect(ax, ay, aw, ah); q.clip();
+  q.fillStyle = lg(q, 0, ay, 0, by, [0, '#7fa9a6'], [.26, '#c4c3a4'], [.5, '#f2c98d'], [.72, '#eda56b'], [1, '#d98a5c']); q.fillRect(ax, ay, aw, ah); const sx = ax + aw * .27, sy = ay + ah * .5; soft(q, sx, sy, aw * .46, ah * .85, '#ffe2a6', .9); soft(q, sx, sy, 130 * s, 130 * s, '#fff3cf', .95); 
+  for (let i = 0; i < 6; i++) soft(q, ax + aw * rnd(), ay + ah * (.06 + rnd() * .3), (120 + rnd() * 160) * s, (8 + rnd() * 10) * s, '#ffdfb4', .42);
+  for (const [b, amp, c, tr] of [[.6, .08, '#dba879', 0], [.7, .08, '#b9997a', 0], [.81, .07, '#7c8a75', 1], [.93, .05, '#456a66', 2]]) { q.beginPath(); q.moveTo(ax, by); const o = rnd() * 9; const f = x => ay + ah * (b - amp * Math.sin(x / (190 * s) + o) - amp * .4 * Math.sin(x / (71 * s) + o * 2)); for (let x = ax; x <= bx + 8; x += 8) q.lineTo(x, f(x)); q.lineTo(bx, by); q.fillStyle = lg(q, 0, ay + ah * (b - amp), 0, by, c, mix(c, '#f0cf9e', .34)); q.fill();
+    if (tr) for (let i = 0; i < 15 * tr; i++) { const x = ax + rnd() * aw, y = f(x) + 5 * s, z = (12 + rnd() * 20) * s * (tr === 2 ? 1.25 : .8), cc = mix(c, rnd() < .5 ? '#1f4a49' : '#d6a565', .26); if (rnd() < .45) { q.fillStyle = cc; q.beginPath(); q.ellipse(x, y - z * 1.3, z * .38, z * 1.6, 0, 0, TAU); q.fill(); } else for (const [dx, dy, r] of [[0, -.9, .8], [-.5, -.5, .6], [.55, -.55, .62]]) circ(q, x + dx * z, y + dy * z, r * z, cc); soft(q, x - z * .3, y - z * 1.6, z * .7, z * .8, '#ffe3ab', .42); } }
+  q.fillStyle = lg(q, 0, by - ah * .4, 0, by, 'rgba(250,216,164,0)', 'rgba(250,216,164,.5)'); q.fillRect(ax, ay, aw, ah); q.restore();
+  // 窗框：细钢条
+  const cols = V.port ? 4 : 6; q.fillStyle = '#1a2f33'; for (let i = 1; i < cols; i++) q.fillRect(ax + aw * i / cols - 3 * s, ay, 6 * s, ah); q.fillRect(ax, V.bar - 3.5 * s, aw, 7 * s); q.fillStyle = 'rgba(255,232,190,.5)'; for (let i = 1; i < cols; i++) q.fillRect(ax + aw * i / cols - 3 * s, ay, 1.6 * s, ah); q.fillRect(ax, V.bar - 3.5 * s, aw, 1.6 * s);
+  part(q, P2(ax - 22 * s, by + 5 * s, aw + 44 * s, 17 * s, 3 * s), '#8d6340', { y0: by + 5 * s, y1: by + 24 * s, lo: .6 }); q.fillStyle = lg(q, 0, by + 22 * s, 0, by + 56 * s, 'rgba(4,18,22,.5)', 'rgba(4,18,22,0)'); q.fillRect(ax - 22 * s, by + 22 * s, aw + 44 * s, 34 * s);
+  soft(q, W * .3, by, W * .5, ah * .8, '#ffdca0', .2);
+  // 地面：湿的石板，映着窗光
+  q.fillStyle = lg(q, 0, fy, 0, H, '#53676a', '#3b5155', '#22373b'); q.fillRect(0, fy, W, H - fy); q.save(); q.beginPath(); q.rect(0, fy, W, H - fy); q.clip();
+  for (let i = 0; i < cols; i++) { const x0 = ax + aw * i / cols + 5 * s, w = aw / cols - 10 * s, sk = 26 * s; for (const [e, a] of [[0, .2], [7 * s, .13], [16 * s, .08]]) { q.fillStyle = lg(q, 0, fy, 0, fy + 270 * s, `rgba(250,212,152,${a * (i < 3 ? 1.5 : .95)})`, 'rgba(250,212,152,0)'); q.beginPath(); q.moveTo(x0 - e, fy); q.lineTo(x0 + w + e, fy); q.lineTo(x0 + w + e + sk, H); q.lineTo(x0 - e + sk, H); q.fill(); } }
+  q.strokeStyle = 'rgba(10,28,32,.32)'; q.lineWidth = 1.6 * s; for (let i = -9; i <= 9; i++) { q.beginPath(); q.moveTo(W / 2 + i * 128 * s, fy); q.lineTo(W / 2 + i * 236 * s, H); q.stroke(); } for (const y of [30, 82, 160, 270]) { q.beginPath(); q.moveTo(0, fy + y * s); q.lineTo(W, fy + y * s); q.stroke(); }
+  for (let i = 0; i < 9; i++) { const x = rnd() * W, y = fy + (30 + rnd() * 200) * s; soft(q, x, y, (60 + rnd() * 110) * s, (5 + rnd() * 7) * s, '#ffe9c0', .22); } q.restore();
+  q.fillStyle = '#142a2e'; q.fillRect(0, fy - 13 * s, W, 13 * s); q.fillStyle = 'rgba(255,232,190,.28)'; q.fillRect(0, fy - 13 * s, W, 1.6 * s); q.fillStyle = lg(q, 0, fy, 0, fy + 26 * s, 'rgba(4,18,22,.5)', 'rgba(4,18,22,0)'); q.fillRect(0, fy, W, 26 * s);
+  q.fillStyle = 'rgba(8,22,26,.75)'; q.fill(P2(W / 2 - 130 * s, V.gy + 14 * s, 260 * s, 12 * s, 6 * s)); for (let i = 0; i < 19; i++) { q.fillStyle = 'rgba(190,204,196,.3)'; q.fillRect(W / 2 - 121 * s + i * 13 * s, V.gy + 16 * s, 3 * s, 8 * s); }
+  brush(q, 0, 0, W, H, 'source-atop', 1); q.save(); q.beginPath(); q.rect(ax, ay, aw, ah); q.clip(); q.globalCompositeOperation = 'lighter'; soft(q, sx, sy, aw * .4, ah * .8, '#ffb45c', .3); soft(q, sx, sy, 110 * s, 110 * s, '#ffcf80', .5); circ(q, sx, sy, 33 * s, '#fff2cc'); q.restore(); bgT = mk(bg.width, bg.height); const post = z => { const v = z.createRadialGradient(W * .42, H * .42, Math.min(W, H) * .4, W / 2, H / 2, Math.max(W, H) * .74); v.addColorStop(0, 'rgba(6,24,30,0)'); v.addColorStop(1, 'rgba(6,24,30,.55)'); z.fillStyle = v; z.fillRect(0, 0, W, H); }; { const z = bgT.getContext('2d'); z.drawImage(bg, 0, 0); z.scale(k, k); post(z); }
+  // 吊架和玻璃瓶
+  const [hx, hy, hw] = V.shelf; q.save(); q.translate(hx, hy); q.scale(s, s); const S = hw / s; line(q, new Path2D(`M6 ${(V.bar - hy) / s}V2M${S - 6} ${(V.bar - hy) / s}V2`), '#1a2f33', 3); part(q, rr(-8, 0, S + 16, 11, 3), '#9a6d47', { y0: 0, y1: 12, lo: .6 });
+  for (const [x, c, h, w] of [[26, '#b9713a', 62, 15], [64, '#5f8f84', 48, 14]]) { const d = `M${x - w} -3V${-h + 14}Q${x - w} ${-h} ${x - 6} ${-h - 4}V${-h - 14}H${x + 6}V${-h - 4}Q${x + w} ${-h} ${x + w} ${-h + 14}V-3Q${x + w} 0 ${x + w - 4} 0H${x - w + 4}Q${x - w} 0 ${x - w} -3Z`; q.globalAlpha = .9; q.fillStyle = lg(q, x - w, 0, x + w, 0, mix(c, '#ffe6b0', .5), c, mix(c, '#0e2a33', .35)); q.fill(P(d)); q.globalAlpha = 1; part(q, rr(x - w + 1, -h * .55, w * 2 - 2, h * .3, 1), CREAM, { lw: 0 }); part(q, rr(x - 7, -h - 22, 14, 9, 3), '#2b393b', { lw: 0 }); line(q, `M${x - w + 5} ${-h + 16}V-8`, '#fff6e0', 2.4, .7); } q.restore(); post(q);
+}
+function P2(x, y, w, h, r) { return new Path2D(rrRaw(x, y, w, h, Math.min(r, w / 2, h / 2))); }
+function rrRaw(x, y, w, h, r) { return `M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`; }
+// 竖着的软毛滚刷：一段可以首尾相接的贴图，上下滚动
+const roller = () => spr('roller', 120, 240, q => { for (let j = -1; j < 21; j++) for (let i = -10; i <= 10; i++) { const x = i * 5.6, y = -120 + j * 12 + Math.abs(i) * .9, c = (j + 40) % 10 < 5 ? '#34595c' : '#8d8f7c'; q.strokeStyle = mix(c, (i + 10) * 7 % 3 ? '#122a2e' : '#ffe9c4', .22); q.lineWidth = 6; q.beginPath(); q.moveTo(x * .86, y); q.quadraticCurveTo(x, y + 6, x * 1.02, y + 17); q.stroke(); } q.globalCompositeOperation = 'source-atop'; q.fillStyle = lg(q, -60, 0, 60, 0, [0, 'rgba(4,20,24,.6)'], [.34, 'rgba(255,234,196,.2)'], [.6, 'rgba(4,20,24,.12)'], [1, 'rgba(4,20,24,.74)']); q.fillRect(-60, -120, 120, 240); });
+function birdArt(q, fly, t) { part(q, 'M-28 6L-46 12L-26 -2Q-18 -20 2 -21Q22 -20 22 -4Q20 15 -2 16Q-18 16 -28 6Z', '#5a7f86', { y0: -22, y1: 17 }); part(q, 'M2 14Q22 12 21 -4Q10 -6 -2 4Z', '#d58d5c', { lw: 0 }); circ(q, 10, -10, 2.6, '#10191b'); part(q, 'M20 -9L31 -5L20 -3Z', '#2b393b', { lw: 0 }); const w = fly ? Math.sin(t * 26) * 26 : 5; part(q, new Path2D(`M-4 -4Q-18 ${-w - 4} -32 ${-w * .9}Q-22 9 -2 7Z`), '#456a72', { lw: 0 }); }
+function drawScene(dt) {
+  const { W, H, s } = V, t = G.t, e = G.egg, title = G.scene === 'title'; g.drawImage(title ? bgT : bg, 0, 0, W, H); const [ax, ay, aw, ah] = V.pane;
+  // 顾客站在窗外看
+  if (G.scene === 'play' && !G.free) { const [wx, wy, ww] = V.win, happy = e.cust > 0 || G.stage === 'party' || G.match, b = Math.abs(Math.sin(t * (happy ? 6 : 1.1))) * (happy ? 11 : 3) * s; g.save(); g.beginPath(); g.rect(ax, V.bar + 3 * s, aw, ay + ah - V.bar - 3 * s); g.clip(); put(g, folk(G.who, happy), wx + ww / 2, wy + 158 * s - b, s * 1.02); { const y0 = wy + 298 * s - b; g.save(); g.beginPath(); g.rect(ax, y0, aw, 200 * s); g.clip(); g.translate(0, y0); g.scale(1, 16); g.translate(0, -y0); put(g, folk(G.who, happy), wx + ww / 2, wy + 158 * s - b, s * 1.02); g.restore(); } g.fillStyle = 'rgba(255,240,206,.13)'; g.beginPath(); g.moveTo(wx + ww * .5, wy - 60 * s); g.lineTo(wx + ww * .8, wy - 60 * s); g.lineTo(wx + ww * .3, wy + 320 * s); g.lineTo(wx, wy + 320 * s); g.fill(); g.restore(); }
+  if (title) { g.save(); g.beginPath(); g.rect(ax, ay, aw, ah); g.clip(); for (const [k, x, y] of [['rabbit', .09, .8], ['bear', .91, .78]]) put(g, folk(k, Math.sin(t * .9 + x * 9) > 0), ax + aw * x, ay + ah * y - Math.abs(Math.sin(t * 1.4 + x * 5)) * 5 * s, s * 1.0); g.restore(); }
+  // 吊灯：摸一下会晃、会亮
+  { const [lx, ly] = V.sign, off = G.lampOff, sw = Math.sin(t * 3.2) * (e.sign > 0 ? e.sign * .16 : .012); g.save(); g.translate(lx, 0); g.rotate(sw); if (!off) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, 0, ly + 30 * s, 240 * s, 180 * s, '#ffd592', .3); g.restore(); } g.fillStyle = '#14262a'; g.fillRect(-1.5 * s, 0, 3 * s, ly - 26 * s); g.translate(0, ly); g.scale(s, s); oval(g, 0, 13, 17, 12, off ? '#8f9b94' : '#fff1c9'); part(g, 'M-9 -28H9L14 -16Q48 -6 54 14H-54Q-48 -6 -14 -16Z', '#a9523a', { y0: -28, y1: 15 }); oval(g, 0, 14, 54, 5, off ? '#5d3426' : '#ffdf9e'); g.restore(); }
+  if (!title) { const [sx, sy, sw] = V.shelf; g.save(); g.translate(sx + sw - 38 * s, sy - Math.abs(Math.sin(e.duck * 9)) * 24 * s * (e.duck > 0 ? 1 : 0)); g.scale(s * .84, s * .84); topArt(g, 'duck'); g.restore(); }
+  { let bx = V.bx, by = 0, f = e.bird > 0; const y0 = V.bar - 20 * s; if (f) { const k = 1 - e.bird / 7; if (k < .3) { bx += k / .3 * W * .7; by = -Math.sin(k / .3 * 2) * 40 * s; } else if (k < .75) bx = -999; else { const m = (k - .75) / .25; bx = lerp(-60, bx, ease(m)); by = Math.sin(m * 3.1) * 60 * s; } } V.bird = [bx, y0]; g.save(); g.translate(bx, y0 + by + (f ? 0 : Math.sin(t * 1.9) * 1)); g.scale(s, s); birdArt(g, f, t); g.restore(); }
+  const sp = e.roll > 0 || G.stage === 'enter' || G.stage === 'leave' ? 260 : 14; G.rollA = ((G.rollA || 0) + dt * sp * s) % (240 * s); const rw = V.port ? 62 * s : 88 * s; for (const sd of [0, 1]) for (let y = -240 * s + G.rollA; y < V.gy - 10 * s; y += 240 * s) { const hh = Math.min(240 * s, V.gy - 10 * s - y); g.drawImage(roller(), 0, 0, 240, hh / (240 * s) * 480, (sd ? W - rw * .5 : -rw * .5), y, rw, hh); }
+  if (R() < dt * 1.6) emit(4, R() * W, V.gy - R() * 60 * s, (R() - .5) * 16, -16 - R() * 18, (60 + R() * 70) * s, 4);
+}
+// 盖在车前面的斜光，让空气看得见
+function drawAir() { const { W, s } = V, t = G.t; g.save(); g.globalCompositeOperation = 'lighter'; for (let i = 0; i < 3; i++) { const x = W * (.12 + i * .19), a = .05 + Math.sin(t * .4 + i * 2) * .018; g.fillStyle = lg(g, 0, V.pane[1], 0, V.gy + 40 * s, `rgba(255,222,164,${a})`, 'rgba(255,222,164,0)'); g.beginPath(); g.moveTo(x, V.pane[1]); g.lineTo(x + 110 * s, V.pane[1]); g.lineTo(x + 420 * s, V.gy + 40 * s); g.lineTo(x + 240 * s, V.gy + 40 * s); g.fill(); } g.restore(); }
+
+/* ========== 10. 界面：奶油色纸片、细线图标 ========== */
+function btnBase(q, r, c = CREAM) { circ(q, 0, 0, r + 9, rg(q, 0, 5, r + 9, [0, 'rgba(6,24,30,.5)'], [.82, 'rgba(6,24,30,.34)'], [1, 'rgba(6,24,30,0)'])); circ(q, 0, 0, r, lg(q, 0, -r, 0, r, mix(c, '#fffaf0', .5), c)); }
+const ln = (q, d, w = 4.4, c = TEAL) => line(q, d, c, w);
+const ICON = {
+  play(q) { btnBase(q, 50, CORAL); q.fillStyle = '#fff6e4'; q.fill(P('M-13 -21Q-13 -26 -8 -23L23 -4Q28 0 23 4L-8 23Q-13 26 -13 21Z')); }, next(q) { btnBase(q, 50, CORAL); ln(q, 'M-20 0H20M4 -17L21 0L4 17', 6, '#fff6e4'); }, ok(q) { btnBase(q, 50, '#54856f'); ln(q, 'M-19 2L-6 15L20 -13', 6.4, '#fff6e4'); },
+  menu(q) { btnBase(q, 50); ln(q, 'M-24 -2L0 -22L24 -2M-18 -6V22H18V-6M-10 22V5H10V22M-10 13H10'); }, album(q) { btnBase(q, 50); ln(q, 'M-24 -13H-12L-7 -20H7L12 -13H24V19H-24Z'); q.strokeStyle = TEAL; q.lineWidth = 4.4; q.beginPath(); q.arc(0, 2, 10, 0, TAU); q.stroke(); },
+  free(q) { btnBase(q, 50); q.save(); q.translate(0, 2); q.scale(.5, .5); mudderArt(q); q.restore(); }, gift(q) { btnBase(q, 50); ln(q, 'M-20 -4H20V22H-20ZM-24 -12H24V-4H-24ZM0 -12V22M0 -12C-18 -30 -22 -12 0 -12C22 -12 18 -30 0 -12'); }, car(q) { btnBase(q, 50); q.save(); q.scale(.074, .074); q.translate(-505, -375); drawCar(q, freshCfg('sedan')); q.restore(); ln(q, 'M-14 30H14M7 24L14 30L7 36', 3.4); }, tools(q) { btnBase(q, 50); q.save(); q.scale(.44, .44); spongeArt(q); q.restore(); },
+  left(q) { btnBase(q, 50); ln(q, 'M8 -17L-9 0L8 17', 5); }, right(q) { btnBase(q, 50); ln(q, 'M-8 -17L9 0L-8 17', 5); },
+  color(q) { btnBase(q, 50); RB.forEach((c, i) => { const a = i / 6 * TAU - .5; circ(q, Math.cos(a) * 19, Math.sin(a) * 19, 8.6, c); }); }, sticker(q) { btnBase(q, 50); put(q, sticker('star'), 0, 0, .62); }, rim(q) { btnBase(q, 50); wheel(q, 0, 0, 30, 'steel', .3); }, top(q) { btnBase(q, 50); q.save(); q.translate(-3, 21); q.scale(.55, .55); topArt(q, 'duck'); q.restore(); }
+};
+const icon = k => spr('ic' + k, 124, 130, ICON[k]);
+const TABS = ['color', 'sticker', 'rim', 'top'];
+const cars8 = id => spr('mini' + id, 250, 165, q => { q.scale(.235, .235); q.translate(-500, -305); drawCar(q, freshCfg(id)); });
+const stars = () => Kit.store.get('wash.stars') || {};
+function add(id, x, y, w, h, kind, o) { G.ui.push(Object.assign({ id, x, y, w, h, kind, k: 0 }, o)); }
+function rebuildUI() {
+  if (!G) return; const { W, H, s, th } = V, u = G.ui = [], B = Math.max(80, 92 * s);
+  if (G.scene === 'title') {
+    const pb = Math.max(130, 176 * s), y = H - pb * .5 - 30 * s; add('play', W / 2 - pb / 2, y - pb / 2, pb, pb, 'icon', { ic: 'play', pulse: 1 });
+    const g2 = Math.max(150, 200 * s) * (V.port ? .92 : 1); add('menu', W / 2 - g2 - B / 2, y - B / 2 + 14 * s, B, B, 'icon', { ic: 'menu' }); add('free', W / 2 + g2 - B / 2, y - B / 2 + 14 * s, B, B, 'icon', { ic: 'free' }); add('album', W / 2 + g2 * 1.62 - B / 2, y - B / 2 + 14 * s, B, B, 'icon', { ic: 'album' }); add('gift', W / 2 - g2 * 1.62 - B / 2, y - B / 2 + 14 * s, B, B, 'icon', { ic: 'gift' });
+  } else if (G.scene === 'menu') {
+    const cols = V.port ? 2 : 4, rows = 8 / cols, top = 104, bot = H - B - 34 * s, m = 16 * s, cw = Math.min((W - m * (cols + 1)) / cols, 330 * s), ch = Math.min((bot - top - m * (rows - 1)) / rows, cw * .92), x0 = (W - cw * cols - m * (cols - 1)) / 2, y0 = top + (bot - top - ch * rows - m * (rows - 1)) / 2;
+    for (let i = 0; i < 8; i++) add('lv' + (G.page * 8 + i), x0 + (i % cols) * (cw + m), y0 + (i / cols | 0) * (ch + m), cw, ch, 'door', { n: G.page * 8 + i });
+    const n = 6, gap = Math.min((W - 24) / n, B + 26 * s), bx = W / 2 - gap * n / 2 + gap / 2, y = H - B - 16 * s; for (let i = 0; i < 3; i++) add('page' + i, bx + gap * i - B / 2, y, B, B, 'page', { n: i }); ['gift', 'free', 'album'].forEach((k, i) => add(k, bx + gap * (3 + i) - B / 2, y, B, B, 'icon', { ic: k }));
+  } else if (G.scene === 'album') {
+    const al = Kit.store.get('wash.album') || [], cols = V.port ? 2 : 4, top = 100, bot = H - B - 34 * s, rows = V.port ? 3 : 2, n = cols * rows, m = 22 * s, cw = Math.min((W - 60 * s - m * (cols - 1)) / cols, (bot - top - m) / rows / 1.02 - m * .6), ch = cw * .96, x0 = (W - cw * cols - m * (cols - 1)) / 2, y0 = top + (bot - top - ch * rows - m * (rows - 1)) / 2; G.apn = Math.max(1, Math.ceil(al.length / n)); G.albumPage = clamp(G.albumPage, 0, G.apn - 1);
+    for (let i = 0; i < n; i++) add('ph' + i, x0 + (i % cols) * (cw + m), y0 + (i / cols | 0) * (ch + m), cw, ch, 'photo', { e: al[al.length - 1 - (G.albumPage * n + i)], rot: [(-.05), .04, -.03, .05, .03, -.04, .05, -.02][i % 8] });
+    const y = H - B - 16 * s; add('menu', W / 2 - B / 2, y, B, B, 'icon', { ic: 'menu' }); if (G.albumPage > 0) add('aprev', W / 2 - B * 2, y, B, B, 'icon', { ic: 'left' }); if (G.albumPage < G.apn - 1) add('anext', W / 2 + B, y, B, B, 'icon', { ic: 'right' });
+  } else {
+    add('menu', 100, 8, 80, 80, 'icon', { ic: 'menu' }); const ty = H - th;
+    if (['photo', 'leave'].includes(G.stage)) return;
+    if (G.stage === 'party') { const p = Math.max(110, 140 * s); add('next', W / 2 - p / 2, H - p - 14 * s, p, p, 'icon', { ic: 'next', pulse: 1 }); return; }
+    if (['decor'].includes(G.stage) || (G.free && G.freeDecor)) {
+      const n = G.free ? 4 : G.L.tabs, tb = Math.max(80, 86 * s); for (let i = 0; i < n; i++) { const k = TABS[i]; V.port ? add('tab' + k, 14 * s + i * (tb + 10 * s), ty - tb - 14 * s, tb, tb, 'tab', { ic: k }) : add('tab' + k, 12, V.gy + 34 * s - (n - i) * (tb + 7), tb, tb, 'tab', { ic: k }); }
+      const items = { color: G.L.mix && !G.free ? MIXCOLS : COLS, sticker: STKS, rim: RIMS, top: Object.keys(TOPS) }[G.tab], dn = Math.max(88, 116 * s), aw = V.port ? W - 32 * s : W - dn - 48 * s, iw = Math.min(aw / items.length, 126 * s), x0 = (V.port ? 16 : 20) * s + (aw - iw * items.length) / 2; items.forEach((k, i) => add('it' + k, x0 + iw * i, ty + 6 * s, iw, th - 18 * s, 'item', { it: k, tab: G.tab }));
+      add('done', W - dn - 14 * s, V.port ? ty - dn - 14 * s : ty + (th - dn) / 2 - 4 * s, dn, dn, 'icon', { ic: G.free ? 'tools' : 'ok', pulse: !G.free && (G.match || !G.L.want) }); if (G.free) freeSide(); return;
+    }
+    const n = G.trayTools.length + (G.free ? 1 : 0), iw = Math.min((W - 40 * s) / n, 176 * s), x0 = (W - iw * n) / 2; G.trayTools.forEach((k, i) => add('tool' + k, x0 + iw * i, ty + 4 * s, iw, th - 14 * s, 'tool', { tool: k })); if (G.free) { const d = Math.min(iw - 4, Math.max(84, 110 * s)); add('decor', x0 + iw * (n - 1) + (iw - d) / 2, ty + (th - d) / 2 - 3 * s, d, d, 'icon', { ic: 'color' }); freeSide(); }
+  }
+}
+function freeSide() { const B = Math.max(80, 88 * V.s), x = V.W - B - 10, y = V.port ? V.gy - 640 * V.s : 100; add('fcar', x, y, B, B, 'icon', { ic: 'car' }); add('fphoto', x, y + B + 12, B, B, 'icon', { ic: 'album' }); }
+const uiAt = (x, y) => { for (let i = G.ui.length - 1; i >= 0; i--) { const u = G.ui[i]; if (x > u.x - 4 && x < u.x + u.w + 4 && y > u.y - 4 && y < u.y + u.h + 4) return u; } return null; };
+function photoCard(q, w, e) { // 相片，原点中心，宽 w
+  const k = w / 260; q.save(); q.scale(k, k); for (let i = 3; i > 0; i--) { q.fillStyle = 'rgba(4,18,22,.14)'; q.fill(rr(-130 - i * 2, -125 + i * 3, 260 + i * 4, 250, 6)); } q.fillStyle = '#f7f0e1'; q.fill(rr(-130, -125, 260, 250, 5)); const d = rr(-116, -111, 232, 184, 2);
+  clipDo(q, d, () => { if (e) { vignette(q, -116, -111, 232, 184, JSON.stringify(e).length % 4); q.save(); q.scale(.212, .212); q.translate(-505, -290); drawCar(q, e); q.restore(); brush(q, -116, -111, 232, 184, 'source-atop', .6); } else { q.fillStyle = '#c9c2ae'; q.fillRect(-116, -111, 232, 184); } });
+  if (e) for (let i = 0; i < 3; i++) { star(q, (i - 1) * 26, 99, 8.5); q.fillStyle = AMBER; q.fill(); } q.restore();
+}
+let phSeq = 0; const photoSpr = e => { if (!e) return spr('ph0', 290, 280, q => photoCard(q, 260, null)); const key = 'ph' + JSON.stringify(e); if (phSeq++ > 60) { phSeq = 0; for (const k of sprites.keys()) if (k.startsWith('ph{')) sprites.delete(k); } return spr(key, 290, 280, q => photoCard(q, 260, e)); };
+const paper = (x, y, w, h, r, a = .94) => { const s = V.s; for (let i = 3; i > 0; i--) { g.fillStyle = 'rgba(5,22,27,.1)'; g.fill(P2(x - i * 2 * s, y + i * 2.4 * s, w + i * 4 * s, h, r + i * 2 * s)); } g.fillStyle = `rgba(244,236,220,${a})`; g.fill(P2(x, y, w, h, r)); };
+function drawUI() {
+  const { W, H, s, th } = V, t = G.t;
+  if (G.scene === 'play' && !['party', 'photo', 'leave'].includes(G.stage)) { let a = W, b = 0; for (const u of G.ui) if (u.kind === 'tool' || u.kind === 'item' || u.id === 'done' && !V.port || u.id === 'decor') { a = Math.min(a, u.x); b = Math.max(b, u.x + u.w); } if (b > a) { a = Math.max(8 * s, a - 16 * s); b = Math.min(W - 8 * s, b + 16 * s); paper(a, H - th - 4 * s, b - a, th - 8 * s, 26 * s, .9); } }
+  const st = G.scene === 'menu' ? G.starC : null;
+  for (const u of G.ui) {
+    const cx = u.x + u.w / 2, cy = u.y + u.h / 2, pr = u.press > 0 ? Math.sin(u.press * 12) * .24 * u.press : 0; if (u.press > 0) u.press -= .016;
+    if (u.kind === 'icon') { const p = u.pulse ? 1 + Math.sin(t * 3) * .025 : 1; if (u.pulse) { const k = t * .5 % 1; g.globalAlpha = (1 - k) * .55; g.strokeStyle = CREAM; g.lineWidth = 2.4 * s; g.beginPath(); g.arc(cx, cy, u.w * (.45 + k * .22), 0, TAU); g.stroke(); g.globalAlpha = 1; } put(g, icon(u.ic), cx, cy, u.w / 114 * (p - pr)); }
+    else if (u.kind === 'tab') { const on = G.tab === u.ic; put(g, icon(u.ic), cx, cy, u.w / 114 * ((on ? 1 : .86) - pr)); if (on) { g.strokeStyle = CORAL; g.lineWidth = 4 * s; g.beginPath(); g.arc(cx, cy, u.w * .47, 0, TAU); g.stroke(); } if (needTab(u.ic)) circ(g, cx + u.w * .32, cy - u.w * .32 + Math.sin(t * 4) * 2, 8 * s, CORAL); }
+    else if (u.kind === 'page') { const on = G.page === u.n; put(g, spr('pg' + u.n, 124, 130, q => { btnBase(q, 50); for (let i = 0; i <= u.n; i++) { star(q, (i - u.n / 2) * 21, u.n === 2 && i === 1 ? -9 : 3, 11); q.fillStyle = AMBER; q.lineJoin = 'round'; q.fill(); } }), cx, cy, u.w / 114 * ((on ? 1 : .86) - pr)); if (on) { g.strokeStyle = CORAL; g.lineWidth = 4 * s; g.beginPath(); g.arc(cx, cy, u.w * .47, 0, TAU); g.stroke(); } }
+    else if (u.kind === 'tool') drawToolBtn(u, cx, cy, pr);
+    else if (u.kind === 'item') drawItemBtn(u, cx, cy, pr);
+    else if (u.kind === 'door') drawDoor(u, st);
+    else if (u.kind === 'photo') { g.save(); g.translate(cx, cy); g.rotate(u.rot + pr * .4); if (!u.e) g.globalAlpha = .28; put(g, photoSpr(u.e), 0, 0, u.w / 262); g.restore(); }
+  }
+}
+function drawToolBtn(u, cx, cy, pr) { // 该用的那件会被一束暖光托起来，别的退后
+  const s = V.s, on = G.tool === u.tool, gl = glowing(u.tool), t = G.t, hy = u.h - 14 * s, dim = !G.free && !on && !gl && G.L.help >= 2 && G.stage !== 'enter'; u.sh = u.shake > 0 ? Math.sin(u.shake * 40) * 10 * s * u.shake : 0; if (u.shake > 0) u.shake -= .016;
+  if (gl) soft(g, cx, cy, hy * .84, hy * .66, '#eaa84a', .75 + Math.sin(t * 4) * .2); if (on) { g.fillStyle = 'rgba(207,106,69,.13)'; g.fill(P(rrRaw(Math.round(cx - u.h * .56), Math.round(cy - hy / 2 + 2 * s), Math.round(u.h * 1.12), Math.round(hy), 20 * s))); }
+  u.lift = lerp(u.lift || 0, gl ? 8 + Math.sin(t * 4) * 5 : on ? 4 : 0, .15); g.globalAlpha = on && G.held ? .25 : dim ? .4 : 1; put(g, toolSpr(u.tool), cx + u.sh, cy - u.lift * s, hy / 184 * (1 - pr) * (u.tool === 'sponge' || u.tool === 'towel' || u.tool === 'mudder' ? .98 : .94)); g.globalAlpha = 1;
+  if (on && !G.free) { const w = u.h * .8, x = cx - w / 2, y = cy + hy / 2 - 7 * s; g.lineCap = 'round'; for (const [c, k] of [['rgba(36,71,76,.18)', 1], [CORAL, clamp(progress(), .02, 1)]]) { g.strokeStyle = c; g.lineWidth = 6 * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w * k, y); g.stroke(); } }
+}
+function itemArt(q, u, cx, cy, k) { if (u.tab === 'color') put(q, toolSpr('can', COL[u.it][0]), cx, cy, k * .78); else if (u.tab === 'sticker') put(q, sticker(u.it), cx, cy, k); else if (u.tab === 'rim') wheel(q, cx, cy, 45 * k, u.it, G.t * .5); else { q.save(); q.translate(cx, cy + 34 * k); q.scale(k * .92, k * .92); topArt(q, u.it, G.t); q.restore(); } }
+function drawItemBtn(u, cx, cy, pr) {
+  const s = V.s, hy = u.h - 10 * s, wd = u.w - 8 * s, sel = u.tab === 'color' ? G.canKey === u.it && G.tool === 'can' : u.tab === 'rim' ? G.cfg.rim === u.it : u.tab === 'top' ? G.cfg.top === u.it : false, hint = G.itemHint === u.it, k = Math.min(wd / 108, hy / 120);
+  if (hint) soft(g, cx, cy, wd * .75, hy * .66, '#eaa84a', .8 + Math.sin(G.t * 5) * .2); if (sel) { g.fillStyle = 'rgba(207,106,69,.16)'; g.fill(P(rrRaw(Math.round(cx - wd / 2), Math.round(cy - hy / 2), Math.round(wd), Math.round(hy), 18 * s))); }
+  itemArt(g, u, cx, cy - (hint ? 5 + Math.sin(G.t * 4) * 4 : sel ? 3 : 0) * s, k * (1 - pr));
+}
+// 一张小画：窗光里的一辆车（关卡卡片、相片共用底景）
+function vignette(q, x, y, w, h, i = 0) { const c = [['#eec48f', '#8fada2'], ['#ecb78a', '#86a5a2'], ['#e9cb98', '#86a99c'], ['#efbd84', '#9caf97']][i % 4]; q.fillStyle = lg(q, 0, y, 0, y + h, c[1], c[0]); q.fillRect(x, y, w, h); soft(q, x + w * .28, y + h * .44, w * .55, h * .6, '#fff0cc', .85); q.fillStyle = mix(c[1], '#d9b98a', .35); q.beginPath(); q.moveTo(x, y + h * .66); q.bezierCurveTo(x + w * .3, y + h * .46, x + w * .5, y + h * .74, x + w, y + h * .52); q.lineTo(x + w, y + h); q.lineTo(x, y + h); q.fill(); q.fillStyle = lg(q, 0, y + h * .76, 0, y + h, '#6d7f7c', '#40565a'); q.fillRect(x, y + h * .77, w, h * .24); soft(q, x + w * .5, y + h * .87, w * .42, h * .06, '#0c2228', .7); }
+function drawDoor(u, st) {
+  const { x, y, w, h, n } = u, s = V.s, pr = u.press > 0 ? 1 - Math.sin(u.press * 12) * .03 : 1;
+  put(g, spr(`door${n}_${w | 0}_${h | 0}`, w + 24, h + 24, q => {
+    const X = -w / 2, Y = -h / 2, m = 9 * s; for (let i = 3; i > 0; i--) { q.fillStyle = 'rgba(4,18,22,.13)'; q.fill(P2(X - i * 2, Y + i * 2.5, w + i * 4, h, 20 * s)); } q.fillStyle = CREAM; q.fill(P2(X, Y, w, h, 18 * s)); const ih = h - m * 2 - 30 * s; q.save(); q.clip(P2(X + m, Y + m, w - m * 2, ih, 11 * s)); vignette(q, X + m, Y + m, w - m * 2, ih, n); const k = Math.min((w - m * 2) / 1060, ih / 640); q.save(); q.translate(-500 * k, Y + m + ih * .875 - 560 * k); q.scale(k, k); drawCar(q, freshCfg(LV[n].car)); q.restore(); brush(q, X, Y, w, h, 'source-atop', .5); q.restore();
+    const lv = LV[n], ic = []; if (lv.snow) ic.push('snow'); if (lv.oil) ic.push('oil'); if (lv.want) ic.push(lv.mix ? 'mix' : 'want'); ic.forEach((k, i) => { q.save(); q.translate(X + w - m - 13 * s - i * 24 * s, -Y - 21 * s); q.scale(s, s); if (k === 'snow') for (let j = 0; j < 3; j++) { q.rotate(TAU / 6); ln(q, 'M-8 0H8', 2.2); } else if (k === 'oil') { q.fillStyle = TEAL; q.fill(P('M0 -9C5 -2 7 1 7 4A7 7 0 0 1 -7 4C-7 1 -5 -2 0 -9Z')); } else if (k === 'mix') { circ(q, -4, 0, 6, RB[0]); q.globalAlpha = .8; circ(q, 4, 0, 6, RB[4]); } else { heart(q, 0, 0, 7); q.fillStyle = CORAL; q.fill(); } q.restore(); });
+  }, Math.min(devicePixelRatio || 1, 2)), x + w / 2, y + h / 2, pr);
+  const got = st && st[n] || 0; for (let i = 0; i < 3; i++) { star(g, x + 24 * s + i * 25 * s, y + h - 20 * s, 9.5 * s); g.fillStyle = i < got ? AMBER : 'rgba(36,71,76,.16)'; g.fill(); }
+}
+
+/* ========== 11. 流程 ========== */
+const carOX = () => G.x - 500 * V.cs, carOY = () => V.gy - 560 * V.cs + G.bounce;
+const toCar = (x, y) => [(x - carOX()) / V.cs, (y - carOY()) / V.cs], toScr = (x, y) => [carOX() + x * V.cs, carOY() + y * V.cs];
+const STAGETOOL = { foam: 'sponge', rinse: 'shower', dry: 'towel' };
+const rightTools = () => G.auto || G.dryT > 0 ? [] : G.stage === 'dirt' ? ['mud', 'snow'].filter(k => L[k].used && !L[k].fade).map(k => k === 'mud' ? 'gun' : 'dryer') : STAGETOOL[G.stage] ? [STAGETOOL[G.stage]] : [];
+function glowing(k) { if (G.free || G.tool && rightTools().includes(G.tool)) return false; if (!rightTools().includes(k)) return false; const h = G.L.help; return h >= 2 || G.wrong > 0 || G.idle > (h === 1 ? 5 : 8); }
+function progress() { if (G.stage === 'dirt') { const l = L[TOOL[G.tool]?.layer]; return l && l.total ? 1 - l.left / l.total : 1; } if (G.stage === 'foam') return L.foam.left / insideN; if (G.stage === 'rinse') return 1 - L.foam.left / insideN; if (G.stage === 'dry') return 1 - L.wet.left / insideN; return 1; }
+function toScene(k) { G.scene = k; G.tool = null; G.held = false; ptr.clear(); floats.length = 0; G.idle = 0; G.zoom = null; G.photo = null; if (k === 'menu') G.starC = stars(); rebuildUI(); }
+function setupCar(cfg) { G.cfg = cfg; G.sec = null; for (const k of ['old', 'mud', 'snow', 'oil', 'foam', 'wet']) wipe(L[k]); live.length = 0; buildBody(); buildMask(); buildWetFull(); G.found = cfg.hide.map(() => false); G.pop = cfg.hide.map(() => 0); G.party = 0; G.squint = 0; G.sweep = -1; G.topDrop = 0; G.joyT = 0; }
+function startLevel(n, spec) {
+  G.free = false; G.lv = n; G.L = spec || LV[n]; const lv = G.L, cfg = freshCfg(lv.car); cfg.hide = lv.hide.slice(); toScene('play'); setupCar(cfg); if (!spec) Kit.store.set('wash.last', n);
+  if (lv.oil) paintOil(); if (lv.snow) { const f = n % 2; const mid = (x, y) => x + Math.sin(y * .03) * 26 > 520; paintGoo(L.mud, MUD, (x, y) => mid(x, y) === !!f, 24); paintGoo(L.snow, SNOW, (x, y) => mid(x, y) !== !!f, 24); } else paintGoo(L.mud, MUD, null, 44);
+  G.trayTools = lv.snow ? ['gun', 'dryer', 'sponge', 'shower', 'towel'] : ['gun', 'sponge', 'shower', 'towel']; G.who = pickOne(Object.keys(FOLK)); G.match = false; G.itemHint = null; G.doneTry = 0; G.wantSpr = null; G.canKey = null; G.tab = 'color'; G.mood = -1; G.x = G.px = -620 * V.cs; G.sec = null; go('enter');
+}
+function startFree(id) { G.free = true; G.freeDecor = false; G.L = { car: id, hide: [], help: 0, tabs: 4 }; toScene('play'); setupCar(freshCfg(id)); wipe(L.mudFull); paintGoo(L.mudFull, MUD, null, 52); G.trayTools = ['mudder', 'gun', 'sponge', 'shower', 'towel']; G.match = false; G.itemHint = null; G.canKey = null; G.tab = 'color'; G.mood = 1; G.x = -620 * V.cs; go('enter'); }
+function go(st) {
+  G.stage = st; G.st = 0; G.idle = 0; G.hintN = 0; G.wrong = 0; G.held = false; if (st !== 'free' && st !== 'photo') G.tool = null; const car = CARS[G.cfg.car], h = G.L.help;
+  if (st === 'enter') { Kit.say(G.free ? `${car.name}来玩啦！随便洗，随便画！` : `${car.hi}！哎呀，好脏呀！`); }
+  if (st === 'dirt') { if (h >= 2 && !G.L.snow) Kit.say('拿水枪，把泥巴冲掉！'); else if (G.L.snow) Kit.say(h >= 2 ? '泥巴用水枪，雪用热风机！' : '有泥巴，还有雪，该用什么呢？'); }
+  if (st === 'foam') Kit.say(G.L.oil && L.oil.used ? '还有黑黑的油，用海绵搓泡泡！' : h >= 2 ? '用海绵，搓好多好多泡泡！' : '接下来用什么呢？');
+  if (st === 'rinse') Kit.say(h >= 2 ? '拿花洒，把泡泡冲走！' : '满身都是泡泡啦！');
+  if (st === 'dry') Kit.say(h >= 2 ? '用毛巾，擦得亮晶晶！' : '湿嗒嗒的，擦一擦吧！');
+  if (st === 'decor') { G.tab = 'color'; const w = G.L.want; if (w) Kit.say(wantText(w)); else Kit.say('选个喜欢的颜色，喷一喷！'); }
+  if (st === 'party') { G.party = 0; buildCore(); honk(G.cfg.car); }
+  if (st === 'leave') { honk(G.cfg.car); Kit.sfx.whoosh(); }
+  rebuildUI();
+}
+function wantText(w) { const p = [`${FOLK[G.who][2]}想要${COL[w.color][1]}的车`]; if (w.st) p.push(`贴${CN[w.n || 1] === '二' ? '两' : CN[w.n || 1]}个${STK[w.st]}`); if (w.rim) p.push(RIMNAME[w.rim]); if (w.top) p.push(`车顶放${TOPS[w.top]}`); return p.join('，') + '！'; }
+function stageDone(line) { Kit.sfx.win(); G.joyT = 1.1; G.hop = 1; const [x, y] = toScr(500, 330); burst(x, y, 16); if (line) Kit.say(line); }
+// 顾客的要求完成了几样
+function wants() { const w = G.L.want, c = G.cfg; if (!w) return []; const r = [{ tab: 'color', it: w.color, ok: !L.old.used && c.color === COL[w.color][0] }]; if (w.st) r.push({ tab: 'sticker', it: w.st, n: w.n || 1, ok: c.st.filter(s => s.k === w.st).length === (w.n || 1) }); if (w.rim) r.push({ tab: 'rim', it: w.rim, ok: c.rim === w.rim }); if (w.top) r.push({ tab: 'top', it: w.top, ok: c.top === w.top }); return r; }
+const needTab = k => G.stage === 'decor' && G.L.want && G.tab !== k && wants().some(w => w.tab === k && !w.ok);
+function checkMatch() { if (!G.L.want || G.free) return; const m = wants().every(w => w.ok); G.itemHint = null; if (m && !G.match) { G.match = true; Kit.sfx.win(); Kit.say('就是这样！太喜欢啦！'); G.egg.cust = 2; G.hop = 1; } else if (!m) { G.match = false; } rebuildUI(); }
+// 混色时真正该点的那罐：先红后蓝这样一步步来
+function mixStep(target) { const cur = colKey(G.cfg.color), rec = Object.keys(MIX).find(k => MIX[k] === target); if (!G.L.mix || !rec) return target; const [a, b] = rec.split('+'); return cur === a ? b : a; }
+function hintWant() { const w = wants().find(w => !w.ok); if (!w) return; if (G.tab !== w.tab) { G.tab = w.tab; G.tool = null; } G.itemHint = w.tab === 'color' ? mixStep(w.it) : w.it; rebuildUI(); return w; }
+function pressDone() {
+  if (G.free) { G.freeDecor = false; G.tool = null; flattenPaint(); rebuildUI(); return; } flattenPaint();
+  const w = G.L.want && wants().find(w => !w.ok);
+  if (w) { G.doneTry++; Kit.sfx.oops(); hintWant(); const have = w.tab === 'sticker' ? G.cfg.st.filter(s => s.k === w.it).length : 0;
+    if (G.doneTry >= 3) { G.doneTry = 0; if (w.tab === 'color') setColor(w.it); else if (w.tab === 'rim') G.cfg.rim = w.it; else if (w.tab === 'top') { G.cfg.top = w.it; G.topDrop = 1; } else { G.cfg.st = G.cfg.st.filter(s => s.k !== w.it); for (let i = 0; i < w.n; i++) placeSticker(w.it); } Kit.sfx.ding(); checkMatch(); return; }
+    Kit.say(w.tab === 'color' ? (G.L.mix ? `${COL[w.it][1]}要两种颜色混一混哦！` : `要${COL[w.it][1]}哦！`) : w.tab === 'sticker' ? (have > w.n ? `${STK[w.it]}多啦，拖走一个吧！` : `还要贴${STK[w.it]}哦！`) : w.tab === 'rim' ? `要换${RIMNAME[w.it]}哦！` : `车顶要放${TOPS[w.it]}哦！`); return; }
+  takePhoto();
+}
+function takePhoto() {
+  G.flash = 1; Kit.noise({ d: .08, v: .3, freq: 5000 }); Kit.noise({ d: .12, v: .25, freq: 2500, t: .1 }); const e = JSON.parse(JSON.stringify(G.cfg)), al = Kit.store.get('wash.album') || []; al.push(e); Kit.store.set('wash.album', al.slice(-48)); G.photo = { e, t: 0 };
+  if (G.free) { Kit.say('咔嚓！拍好啦！'); G.joyT = 1.5; return; }
+  if (!G.L.rand) { const st = stars(); st[G.lv] = Math.min(3, (st[G.lv] || 0) + 1); Kit.store.set('wash.stars', st); } G.tool = null; go('photo');
+}
+function setColor(key) { G.cfg.color = COL[key][0]; wipe(L.old); buildBody(); }
+function flattenPaint() { if (L.old.used) { wipe(L.old); G.squint = 0; } }
+function startPaint(key) { // 选了一罐漆
+  const cur = colKey(G.cfg.color) || 'none', res = G.L.mix && !G.free ? mixOf(cur, key) : key; G.tool = 'can'; G.canKey = key; G.canRes = res; G.canC = COL[key][0]; G.itemHint = null; Kit.tone({ freq: 900, d: .04, v: .15, type: 'square' }); Kit.tone({ freq: 700, d: .04, v: .15, t: .09, type: 'square' }); if (!(G.L.mix && !G.free)) Kit.say(COL[key][1] + '！'); G.idle = 0;
+}
+function beginOld() { if (L.old.used || G.cfg.color === COL[G.canRes][0]) return L.old.used; blit(L.old, L.body); G.cfg.color = COL[G.canRes][0]; G.pend = [G.canKey, G.canRes]; buildBody(); fillGrid(L.old); return true; }
+function placeSticker(k, x, y) { const c = G.cfg, car = CARS[c.car]; if (c.st.length >= 14) c.st.shift(); if (x == null) { const f = car.spots.find(([a, b]) => !c.st.some(s => Math.hypot(s.x - a, s.y - b) < 50) && !c.hide.some((_, i) => Math.hypot(car.hides[i][0] - a, car.hides[i][1] - b) < 56)); [x, y] = f || [car.spots[0][0] + (R() - .5) * 200, car.spots[0][1] + (R() - .5) * 60]; } const s = { k, x: Math.round(x), y: Math.round(y) }; c.st.push(s); G.stPop = [s, 1]; Kit.sfx.snap(); const p = toScr(s.x, s.y); burst(p[0], p[1], 7); return s; }
+function applyItem(tab, it, x, y) { // x,y 有值表示拖到车上的位置
+  G.idle = 0; if (tab === 'sticker') { placeSticker(it, x, y); Kit.say(STK[it] + '！'); }
+  if (tab === 'rim') { G.cfg.rim = it; G.spin = 1; Kit.sfx.snap(); Kit.sfx.whoosh(); for (const w of CARS[G.cfg.car].wheels) { const p = toScr(w[0], w[1]); burst(p[0], p[1], 5); } Kit.say(RIMNAME[it] + '！'); }
+  if (tab === 'top') { G.cfg.top = it; G.topDrop = 1; Kit.sfx.pop(); Kit.say(TOPS[it] + '！'); } G.joyT = .7; checkMatch();
+}
+
+/* ---------- 工具在车上起作用 ---------- */
+// TOOLR 工具半径（车坐标）；LAST 剩这么多就自动收尾。按手指 600px/秒，每阶段约 8 到 12 秒
+const TOOLR = 48, LAST = .05;
+function useTool(k, px, py) {
+  const [x, y] = toCar(px, py), s = V.s, near = nearCar(x, y, 60), T = G.free ? 74 : TOOLR; let n = 0;
+  if (k === 'gun') { n = erase(L.mud, x, y, T); if (G.free) { erase(L.foam, x, y, 74); if (near) wetStamp(x, y); } if (near) { for (let i = 0; i < 2; i++) emit(0, px, py, (R() - .5) * 620 * s, -R() * 420 * s, (4 + R() * 6) * s, .7); if (n) for (let i = 0; i < 3; i++) emit(1, px + (R() - .5) * 50 * s, py, (R() - .5) * 420 * s, -R() * 260 * s, (3 + R() ** 2 * 13) * s, .8); if (R() < .3) emit(4, px, py, (R() - .5) * 80, -30, 60 * s, .7); } }
+  if (k === 'dryer') { n = erase(L.snow, x, y, T); if (near && n) { emit(0, px + (R() - .5) * 80 * s, py + 30 * s, 0, 40, 7 * s, .9); emit(4, px, py, (R() - .5) * 60, -70, 60 * s, 1); } }
+  if (k === 'sponge') { n = addFoam(x, y, T); if (near && R() < .1) addBubble(px + (R() - .5) * 60 * s, py - 20 * s, (16 + R() * 26) * Math.max(.8, s)); }
+  if (k === 'shower') { n = erase(L.foam, x, y, T * 1.04); if (G.free) { wetStamp(x, y); erase(L.mud, x, y, 30); } if (near) { for (let i = 0; i < 2; i++) emit(0, px + (R() - .5) * 90 * s, py + R() * 30 * s, (R() - .5) * 60, 90 + R() * 120, (4 + R() * 5) * s, .8); if (n && R() < .8) emit(2, px + (R() - .5) * 70 * s, py + 20 * s, (R() - .5) * 60, 60, (18 + R() * 20) * s, 1.3); } }
+  if (k === 'towel') { n = erase(L.wet, x, y, T * 1.04); if (n && R() < .55) emit(3, px + (R() - .5) * 90 * s, py + (R() - .5) * 70 * s, 0, -12, (18 + R() * 26) * s, .55); }
+  if (k === 'mudder' && near) { n = 1; revealAt(L.mud, L.mudFull, x, y, 70); for (let i = 0; i < 3; i++) emit(1, px, py, (R() - .5) * 420 * s, -R() * 300 * s, (6 + R() * 8) * s, .8); if (R() < .4) Kit.tone({ freq: 170 + R() * 60, to: 80, d: .1, v: .2 }); }
+  if (k === 'can') { if (near && beginOld()) n = erase(L.old, x, y, 62); if (near) for (let i = 0; i < 2; i++) emit(4, px + (R() - .5) * 60 * s, py + (R() - .5) * 60 * s, 0, -10, 34 * s, .35); }
+  if (n) { G.idle = 0; G.hintN = 0; G.quiet = 0; } else if (near && G.stage === 'dirt' && !G.free) slipCheck(k, x, y);
+  if (near) { const e = CARS[G.cfg.car].eyes[0]; if (Math.hypot(e[0] - x, e[1] - y) < 150) G.squint = 1; }
+}
+function wetStamp(x, y) { revealAt(L.wet, L.wetFull, x, y, 74); }
+function slipCheck(k, x, y) { const o = k === 'gun' ? L.snow : L.mud; let hit = 0; if (o.used && !o.fade) eachCell(x, y, 30, i => hit += o.grid[i]); if (hit > 2 && G.st > (G.slipT || 0)) { G.slipT = G.st + 3.5; Kit.sfx.oops(); G.wrong++; Kit.say(k === 'gun' ? '雪要用热风机吹化哦！' : '泥巴要用水枪冲哦！'); const u = G.ui.find(u => u.tool === (k === 'gun' ? 'dryer' : 'gun')); if (u) u.shake = .5; } }
+const strokeTo = (p, x, y) => { const d = Math.hypot(x - p.x, y - p.y), n = Math.max(1, Math.min(14, Math.ceil(d / (26 * V.cs + 4)))); for (let i = 1; i <= n; i++) useTool(G.tool, lerp(p.x, x, i / n), lerp(p.y, y, i / n) - lift()); if (G.tool === 'towel') { p.d = (p.d || 0) + d; if (p.d > 85) { p.d = 0; squeak(x > p.x); } } if (G.tool === 'sponge') { p.d = (p.d || 0) + d; if (p.d > 120) { p.d = 0; Kit.tone({ freq: 260 + R() * 160, to: 420 + R() * 200, d: .06, v: .07 }); } } G.speed = Math.min(1, G.speed + d / 90); };
+const lift = () => 26 * V.s;
+
+/* ---------- 触摸 ---------- */
+const ptr = new Map();
+function pickTool(u) {
+  const k = u.tool, ok = G.free || rightTools().includes(k); u.press = .26; G.idle = 0;
+  if (ok) { G.tool = k; G.wrong = 0; Kit.sfx.tap(); return true; }
+  u.shake = .5; G.wrong++; Kit.sfx.oops(); const r = rightTools()[0]; if (!r) return false; const msg = { gun: '车上有泥巴，用水枪冲！', dryer: '雪要用热风机！', sponge: '先用海绵搓泡泡！', shower: '泡泡要用花洒冲！', towel: '湿湿的，用毛巾擦！' }[r]; if (G.wrong === 1 || G.wrong === 3) Kit.say(msg);
+  if (G.wrong >= 3) { G.tool = r; const v = G.ui.find(u => u.tool === r); if (v) v.press = .3; G.wrong = 0; Kit.sfx.ding(); } return false;
+}
+function uiDown(u, p) {
+  const id = u.id; if (u.kind === 'tool') { if (pickTool(u)) p.mode = 'tool'; return; } u.press = .26; Kit.sfx.tap();
+  if (id === 'play') return nextUp(); if (id === 'gift') return startLevel(-1, randomLevel()); if (id === 'menu') { Kit.say('选一辆车吧！'); return toScene('menu'); } if (id === 'album') { G.albumPage = 0; toScene('album'); Kit.say('车库相册！'); return; }
+  if (id === 'free') return startFree(pickOne(ORDER)); if (id === 'next') return go('leave'); if (id === 'done') return pressDone(); if (id === 'decor') { G.freeDecor = true; G.tool = null; G.tab = 'color'; return rebuildUI(); }
+  if (id === 'fcar') { flattenPaint(); return go('leave'); } if (id === 'fphoto') { flattenPaint(); return takePhoto(); } if (id === 'aprev' || id === 'anext') { G.albumPage += id === 'aprev' ? -1 : 1; return rebuildUI(); }
+  if (u.kind === 'tab') { flattenPaint(); G.tab = u.ic; G.tool = null; G.itemHint = null; checkMatch(); return rebuildUI(); } if (u.kind === 'page') { G.page = u.n; return rebuildUI(); } if (u.kind === 'door') return startLevel(u.n);
+  if (u.kind === 'photo') { if (u.e) { G.zoom = { e: u.e, t: 0 }; honk(u.e.car); Kit.say(CARS[u.e.car].name + '！'); } return; }
+  if (u.kind === 'item') { G.idle = 0; if (u.tab === 'color') { flattenPaint(); startPaint(u.it); p.mode = 'tool'; } else { p.mode = 'item'; p.u = u; p.sx = p.x; p.sy = p.y; } }
+}
+function nextUp() { audioInit(); const st = stars(); let n = LV.findIndex((_, i) => !st[i]); if (n < 0) n = ((Kit.store.get('wash.last') || 0) + 1) % LV.length; startLevel(n); }
+function eggAt(x, y) {
+  const s = V.s, e = G.egg, hit = (a, b, w, h) => x > a && x < a + w && y > b && y < b + h, [sx, sy, sw] = V.shelf;
+  if (G.scene === 'title') return 0; if (hit(V.bird[0] - 46, 0, 92, 80 * s + 16) && e.bird <= 0) { e.bird = 7; for (let i = 0; i < 3; i++) Kit.tone({ freq: 2200, to: 3100, d: .07, t: i * .11, v: .1 }); return 1; }
+  if (hit(sx + sw - 96 * s, sy - 100 * s, 110 * s, 116 * s)) { e.duck = .7; for (const t of [0, .16]) Kit.tone({ freq: 620, to: 430, d: .1, t, v: .13, type: 'sawtooth' }); return 1; }
+  if (hit(sx - 10 * s, sy - 100 * s, sw - 80 * s, 116 * s)) { for (let i = 0; i < 5; i++) addBubble(sx + 40 * s + R() * 40 * s, sy - 90 * s, (14 + R() * 20) * Math.max(.8, s)); Kit.sfx.pop(); return 1; }
+  if (G.scene === 'play' && !G.free && hit(V.win[0], V.win[1], V.win[2], V.win[3])) { e.cust = 1.4; Kit.tone({ freq: 500, to: 800, d: .12, v: .15, type: 'triangle' }); Kit.tone({ freq: 700, to: 1000, d: .14, t: .14, v: .15, type: 'triangle' }); if (G.L.want && G.stage === 'decor') Kit.say(wantText(G.L.want)); return 1; }
+  if (Math.abs(x - V.sign[0]) < 74 * s && y < V.sign[1] + 60 * s && G.scene === 'play') { e.sign = 2; G.lampOff = !G.lampOff; Kit.tone({ freq: G.lampOff ? 500 : 900, d: .04, v: .2, type: 'square' }); Kit.tone({ freq: 1568, d: .4, v: .06, t: .05 }); return 1; }
+  if (x < 70 * s || x > V.W - 70 * s) { e.roll = 1.6; Kit.noise({ d: .9, v: .16, freq: 500, to: 1400 }); for (let i = 0; i < 4; i++) emit(2, x, y, (x < 99 ? 1 : -1) * (100 + R() * 200), -160 * R(), (16 + R() * 14) * s, 1.4); return 1; }
+  return 0;
+}
+el.addEventListener('pointerdown', e => {
+  audioInit(); const x = e.clientX, y = e.clientY, p = { x, y, mode: 'none', t: G.t }; ptr.set(e.pointerId, p); try { el.setPointerCapture(e.pointerId); } catch { }
+  emit(5, x, y, 0, 0, 22 * V.s + 6, .3); if (G.zoom) { G.zoom = null; Kit.sfx.tap(); return; }
+  const u = uiAt(x, y); if (u) { uiDown(u, p); return; }
+  for (let i = floats.length - 1; i >= 0; i--) if (Math.hypot(floats[i].x - x, floats[i].y - y) < floats[i].r + 22) { popBubble(i); if (!G.tool) return; break; }
+  if (G.scene !== 'play') { if (!eggAt(x, y)) { if (G.scene === 'title') { addBubble(x, y, 26 + R() * 20); if (Math.abs(x - V.W / 2) < 480 * V.cs && y > V.gy - 420 * V.cs && y < V.gy) { G.hop = 1; G.joyT = .8; honk('sedan'); } else popSnd(); } else Kit.sfx.pop(); } return; }
+  const [cx, cy] = toCar(x, y - lift()), on = nearCar(cx, cy, 34);
+  if ((G.stage === 'decor' || G.free) && G.tool !== 'can' && (!G.free || G.freeDecor)) { for (let i = G.cfg.st.length - 1; i >= 0; i--) { const s = G.cfg.st[i], q = toScr(s.x, s.y); if (Math.hypot(q[0] - x, q[1] - y) < 54 * V.cs + 14) { p.mode = 'stk'; p.s = s; G.cfg.st.splice(i, 1); G.cfg.st.push(s); Kit.sfx.pop(); return; } } }
+  if (G.stage === 'party' && on) { honk(G.cfg.car); G.hop = 1; G.joyT = 1; return; }
+  if (G.tool && G.stage !== 'enter' && G.stage !== 'leave' && G.stage !== 'photo') { if (!on && eggAt(x, y)) return; p.mode = 'tool'; G.held = true; useTool(G.tool, x, y - lift()); if (G.tool === 'towel') squeak(1); if (G.tool === 'sponge') popSnd(); return; }
+  if (on && rightTools().length && (G.L.help >= 2 || G.wrong > 0)) { G.tool = rightTools()[0]; G.wrong = 0; Kit.sfx.tap(); p.mode = 'tool'; G.held = true; useTool(G.tool, x, y - lift()); return; }
+  if (on) { G.hop = .6; Kit.tone({ freq: 300, to: 420, d: .12, v: .14, type: 'triangle' }); if (rightTools().length) { G.wrong++; G.idle = Math.max(G.idle, 6); } else if (G.stage === 'decor' && G.tab === 'color') G.idle = Math.max(G.idle, 6); return; }
+  if (!eggAt(x, y)) { Kit.sfx.pop(); addBubble(x, y, 18 + R() * 16); }
+});
+el.addEventListener('pointermove', e => {
+  const p = ptr.get(e.pointerId); if (!p) return; const x = e.clientX, y = e.clientY;
+  // 从窗户、小动物身上起笔再滑到车上，也算在洗车
+  if (p.mode === 'none' && G.scene === 'play' && nearCar(...toCar(x, y - lift()), 34)) { const r = rightTools(); if (!G.tool && r.length && G.L.help >= 2) { G.tool = r[0]; Kit.sfx.tap(); } if (G.tool && !['enter', 'leave', 'photo', 'party'].includes(G.stage)) p.mode = 'tool'; }
+  if (p.mode === 'tool' && G.tool) { G.held = true; if (y < V.H - V.th - 6 || !uiAt(x, y)) strokeTo(p, x, y); }
+  for (let i = floats.length - 1; i >= 0; i--) if (floats[i].born > .5 && Math.hypot(floats[i].x - x, floats[i].y - y) < floats[i].r + 6) popBubble(i);
+  p.x = x; p.y = y; if (p.mode === 'stk') { const c = toCar(x, y - lift()); p.s.x = Math.round(c[0]); p.s.y = Math.round(c[1]); }
+});
+function up(e, cancel) {
+  const p = ptr.get(e.pointerId); if (!p) return; ptr.delete(e.pointerId); const { x, y } = p;
+  if (p.mode === 'item' && !cancel) { const [cx, cy] = toCar(x, y - 34 * V.s); if (Math.hypot(x - p.sx, y - p.sy) < 34 || y > V.H - V.th) applyItem(p.u.tab, p.u.it); else if (nearCar(cx, cy, 50)) p.u.tab === 'sticker' ? applyItem('sticker', p.u.it, cx, cy) : applyItem(p.u.tab, p.u.it); else { Kit.sfx.oops(); } }
+  if (p.mode === 'stk') { if (!nearCar(p.s.x, p.s.y, 30)) { const i = G.cfg.st.indexOf(p.s); if (i >= 0) G.cfg.st.splice(i, 1); emit(5, x, y, 0, 0, 40, .3); popSnd(); } else Kit.sfx.snap(); checkMatch(); }
+  G.held = [...ptr.values()].some(q => q.mode === 'tool');
+}
+el.addEventListener('pointerup', e => up(e, false)); el.addEventListener('pointercancel', e => up(e, true)); addEventListener('blur', () => { ptr.clear(); G.held = false; });
+
+/* ========== 12. 每帧更新 ========== */
+const toolPos = { x: 0, y: 0, tilt: 0 };
+function update(dt) {
+  G.t += dt; G.st += dt; G.speed = Math.max(0, (G.speed || 0) - dt * 4); const e = G.egg; for (const k in e) if (e[k] > 0) e[k] -= dt; G.hop = Math.max(0, (G.hop || 0) - dt * 1.6); G.joyT = Math.max(0, (G.joyT || 0) - dt); G.squint = Math.max(0, G.squint - dt * 2.5); G.flash = Math.max(0, G.flash - dt * 2.2); G.topDrop = Math.max(0, (G.topDrop || 0) - dt * 2); G.spin = Math.max(0, (G.spin || 0) - dt * .9); if (G.stPop) { G.stPop[1] -= dt * 3; if (G.stPop[1] <= 0) G.stPop = null; }
+  G.blink = (G.t % 3.7) < .16 ? Math.sin((G.t % 3.7) / .16 * Math.PI) : 0; G.bounce = -Math.abs(Math.sin(G.hop * Math.PI * 2)) * 20 * V.s * G.hop + 0;
+  // 音量跟着手走
+  if (A.ready) for (const k in A.loops) if (k !== 'drive') loopVol(k, G.held && G.tool === k ? (k === 'sponge' || k === 'towel' ? G.speed : 1) : 0);
+  if (A.ready) loopVol('drive', G.stage === 'enter' || G.stage === 'leave' ? 1 : 0);
+  // 按住不动也继续冲
+  if (G.held && G.tool && G.scene === 'play') for (const p of ptr.values()) if (p.mode === 'tool' && p.y < V.H - V.th - 6 && G.tool !== 'sponge' && G.tool !== 'mudder' && G.tool !== 'towel') { p.acc = (p.acc || 0) + dt; if (p.acc > .045) { p.acc = 0; useTool(G.tool, p.x, p.y - lift()); } }
+  // 泡沫长大后烤进图层
+  for (let i = live.length - 1; i >= 0; i--) { const f = live[i]; const was = f.t; f.t += dt; if (was < 0 && f.t >= 0 && R() < .4) popSnd(); if (f.t > .26) { put(L.foam.g, puff(f.k), f.x, f.y, f.s); live.splice(i, 1); } }
+  for (const k of ERASE) { const l = L[k]; if (l.fade) { l.alpha -= dt * 2; if (l.alpha <= 0) wipe(l); } }
+  for (const b of floats) { b.born += dt; b.t += dt; b.x += (b.vx + Math.sin(b.t * 1.7) * 26) * dt; b.y += b.vy * dt; } for (let i = floats.length - 1; i >= 0; i--) if (floats[i].y < -60) floats.splice(i, 1);
+  if (G.scene === 'title' && R() < dt * 1.6) addBubble(R() * V.W, V.gy + 20, 14 + R() * 30);
+  if (G.sweep >= 0) { G.sweep += dt * 1.15; if (G.sweep > 1.3) G.sweep = -1; }
+  G.secT = Math.max(0, (G.secT || 0) - dt * 2); suspension(dt); if (G.scene === 'play') { playStep(dt); sections(); }
+}
+function suspension(dt) {
+  const vx = dt ? (G.x - (G.px ?? G.x)) / dt / V.cs : 0, ac = dt ? clamp((vx - (G.pvx || 0)) / dt, -5000, 5000) : 0; G.px = G.x; G.pvx = vx; G.pitch ||= 0; G.pv ||= 0; G.sag ||= 0; G.sv ||= 0;
+  G.pv += (-110 * G.pitch - 8 * G.pv - ac * .0011) * dt; G.pitch = clamp(G.pitch + G.pv * dt, -.045, .045); const rest = G.scene === 'play' ? Math.max(0, -G.mood) * 9 : 0; G.sv += (-190 * (G.sag - rest) - 9 * G.sv) * dt; G.sag = clamp(G.sag + G.sv * dt, -12, 16); if (G.bounce === 0 && G.wasUp) G.sv += 130; G.wasUp = G.bounce < -3;
+}
+// 车身分五段，每段弄干净就“叮”一声闪一下
+// 部位：0 车窗 1 车头 2 车尾 3 车门 4 后轮 5 前轮。belt 窗线高度，nose 车头起点，mid 车尾和车门的分界，win 车窗左右范围
+const ZONES = { sedan: { belt: 308, nose: 687, mid: 380 }, fire: { belt: 348, nose: 687, mid: 380 }, digger: { belt: 305, nose: 590, mid: 346, win: [340, 590], low: 455 }, police: { belt: 304, nose: 682, mid: 380 }, bus: { belt: 316, nose: 692, mid: 380 }, trash: { belt: 290, nose: 673, mid: 370 }, train: { belt: 326, nose: 548, mid: 300 }, plane: { belt: 240, nose: 734, mid: 428, win: [440, 720] } };
+const wheelMid = car => car.wheels.reduce((a, w) => a + w[0], 0) / car.wheels.length;
+function zoneOf(x, y) {
+  const car = CARS[G.cfg.car], z = ZONES[G.cfg.car];
+  if (z.low && y > z.low || car.wheels.some(w => Math.hypot(x - w[0], y - w[1]) < w[2] + 10)) return x < wheelMid(car) ? 4 : 5;
+  if (x > z.nose) return 1; if (y < z.belt && (!z.win || x > z.win[0] && x < z.win[1])) return 0; return x < z.mid ? 2 : 3;
+}
+// 一个部位只剩零星几点就替孩子收干净，“叮”一声闪一下
+function sections() {
+  const ls = G.stage === 'dirt' ? [L.mud, L.snow] : G.stage === 'rinse' ? [L.foam] : G.stage === 'dry' ? [L.wet] : null; if (!ls || G.free || live.length) return;
+  const on = ls.filter(l => l.used && !l.fade), n = [0, 0, 0, 0, 0, 0], key = G.stage + G.lv + G.cfg.car; if (!on.length) return;
+  if (G.secStage !== key || !G.sec) { G.secStage = key; G.sec = null; G.zoneAll = Array.from(inside, (v, i) => zoneOf(cellX(i), cellY(i))); G.zone = G.zoneAll.map((z, i) => inside[i] ? z : -1); }
+  for (const l of on) for (let i = 0; i < l.grid.length; i++) if (l.grid[i] && G.zone[i] >= 0) n[G.zone[i]]++;
+  if (!G.sec) { G.sec = n.map(v => v > 2 ? v : 0); return; }
+  for (let z = 0; z < 6; z++) if (G.sec[z] && n[z] <= Math.max(1, G.sec[z] * LAST)) {
+    G.sec[z] = 0; let sx = 0, sy = 0, c = 0; for (let i = 0; i < G.zone.length; i++) if (G.zoneAll[i] === z) { const x = cellX(i), y = cellY(i); if (inside[i]) { sx += x; sy += y; c++; } for (const l of on) { erase(l, x, y, 22); if (l.grid[i]) { l.grid[i] = 0; l.left--; } } }
+    const f = [1047, 1175, 1319, 1568, 1760, 2093][5 - G.sec.filter(Boolean).length]; G.secI = z; G.secT = 1; G.quiet = 0; Kit.tone({ freq: f, d: .5, v: .16 }); Kit.tone({ freq: 2 * f, d: .3, v: .05, t: .03 }); const p = toScr(sx / c, sy / c); burst(p[0], p[1], 6); if (z > 3) G.hop = Math.max(G.hop || 0, .3); return;
+  }
+}
+// 快做完时，剩下的地方一闪一闪；一会儿没擦到，再在最大的一块上画圈
+const restLayer = () => G.free || G.auto || G.dryT > 0 ? null : G.stage === 'dirt' ? ['mud', 'snow'].map(k => L[k]).find(l => l.used && !l.fade && (!TOOL[G.tool]?.layer || L[TOOL[G.tool].layer] === l)) : G.stage === 'dry' ? L.wet : ['foam', 'rinse'].includes(G.stage) ? L.foam : G.stage === 'decor' && L.old.used ? L.old : null;
+function drawRest() {
+  const l = restLayer(); if (!l || l.fade || !l.used) return; const add = G.stage === 'foam', left = add ? 1 - l.left / insideN : l.left / l.total; if (left > .25 || left <= 0) return;
+  const t = L.tmp, q = t.g; wipe(t); blit(t, add ? L.mask : l); blit(t, add ? l : L.mask, add ? 'destination-out' : 'destination-in'); q.save(); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#ffdc8c'; q.fillRect(LX, LY, LW, LH); q.restore();
+  g.save(); g.globalAlpha = .1 + .6 * Math.max(0, Math.sin(G.t * 4.6)) ** 2; g.drawImage(t.c, LX, LY, LW, LH); g.restore();
+  if (G.quiet > 1.2) { const [x, y] = hotCell(l, !add), k = G.t * .9 % 1; g.save(); g.strokeStyle = '#fff4d6'; g.lineWidth = 6; for (const o of [0, .5]) { const v = (k + o) % 1; g.globalAlpha = (1 - v) * .9; g.beginPath(); g.arc(x, y, 80 - v * 46, 0, TAU); g.stroke(); } g.restore(); }
+}
+function playStep(dt) {
+  const st = G.stage, cs = V.cs, mid = V.W / 2 + (V.port ? 0 : 6), car = CARS[G.cfg.car], tm = { enter: -1, dirt: -1 + (G.free ? 2 : 0), foam: -.1, rinse: .3, dry: .5, decor: .85, photo: 1, party: 1, leave: 1 }[st] ?? 1; G.mood = lerp(G.mood, G.free ? (L.mud.used && L.mud.left > insideN * .3 ? -.4 : 1) : tm, Math.min(1, dt * 4)); G.idle += dt; G.quiet = (G.quiet || 0) + dt;
+  if (st === 'enter') { const k = clamp(G.st / 1.7, 0, 1), x0 = -620 * cs, nx = lerp(x0, mid, ease(k)); G.ang += (nx - G.x) / (70 * cs); G.x = nx; if (!G.free && R() < dt * 14) emit(1, G.x - 420 * cs, V.gy - 20, -80 * R(), -150 * R(), 8 * V.s, .6); if (k >= 1) { G.hop = .5; go(G.free ? 'free' : 'dirt'); } }
+  else if (st !== 'leave') G.x = mid;
+  if (st === 'dirt') { let left = 0; for (const k of ['mud', 'snow']) { const l = L[k]; if (!l.used) continue; if (!l.fade && l.left <= l.total * LAST) { l.fade = true; if (G.tool === (k === 'mud' ? 'gun' : 'dryer')) G.tool = null; G.held = false; Kit.sfx.ding(); } left++; } if (!left) { stageDone(); go('foam'); } reveal(); }
+  if (st === 'foam') { if (!G.auto && L.foam.left >= insideN * (1 - LAST)) { G.auto = 1; G.tool = null; G.held = false; let d = 0; for (let i = 0; i < inside.length; i++) if (inside[i] && !L.foam.grid[i]) addFoam(cellX(i), cellY(i), 60, d += .02); G.autoT = d + .5; } else if (G.auto && (G.autoT -= dt) <= 0) { G.auto = 0; wipe(L.oil); L.wet.used = true; blit(L.wet, L.wetFull); fillGrid(L.wet); for (let i = 0; i < 6; i++) addBubble(G.x + (R() - .5) * 700 * cs, V.gy - (150 + R() * 250) * cs, 20 + R() * 26); stageDone(); go('rinse'); } }
+  if (st === 'rinse' && L.foam.used && !L.foam.fade && !live.length && L.foam.left <= insideN * LAST) { L.foam.fade = true; stageDone(); go('dry'); }
+  if (st === 'dry') { if (L.wet.used && !L.wet.fade && L.wet.left <= L.wet.total * LAST) { L.wet.fade = true; G.tool = null; G.held = false; shine(); G.sweep = 0; G.joyT = 1.6; Kit.say('哇，亮晶晶！'); for (let i = 0; i < 12; i++) { const p = toScr(120 + R() * 780, 200 + R() * 260); emit(3, p[0], p[1], 0, 0, (30 + R() * 34) * V.s, .6 + R() * .8); } G.dryT = 1.7; } if (G.dryT > 0 && (G.dryT -= dt) <= 0) go('decor'); }
+  if (st === 'free') { for (const k of ['mud', 'foam', 'wet']) { const l = L[k]; if (l.used && !l.fade && l.left <= insideN * .02 && !(k === 'foam' && live.length)) { l.fade = true; if (k === 'wet') { shine(); G.sweep = 0; G.joyT = 1; } } } }
+  if (L.old.used && !L.old.fade && L.old.left <= L.old.total * .1) { L.old.fade = true; G.joyT = 1; G.sweep = 0; shine(); if (G.L.mix && !G.free) { const [k, r] = G.pend; if (k !== r) Kit.say(`变成${COL[r][1]}啦！`); else Kit.say(COL[r][1] + '！'); } G.held = false; G.tool = null; G.chk = 1; G.hop = 1; }
+  if (G.chk && !L.old.used) { G.chk = 0; checkMatch(); }
+  if (st === 'photo' && G.st > 1.5) go('party');
+  if (st === 'party') { G.party = Math.min(1, G.party + dt * .8); partyFx(dt); if (G.st > 12) go('leave'); }
+  if (st === 'leave') { const k = G.st; if (G.party < 1 && !G.free) G.party = Math.min(1, G.party + dt * 3); const v = k * k * 900 * cs * (car.rail ? 1.7 : 1); G.x = mid + v; G.ang += dt * (4 + k * 14); if (car.fly) G.bounce = -(Math.max(0, k - .7) ** 2) * 330 * V.s; if (R() < dt * 30) emit(R() < .5 ? 4 : 3, G.x - 440 * cs, V.gy - 60 * V.s + G.bounce, -60, -30, 40 * V.s, .7); if (G.x > V.W + 700 * cs) { if (G.free) { const id = ORDER[(ORDER.indexOf(G.cfg.car) + 1) % 8]; startFree(id); } else if (G.L.rand) startLevel(-1, randomLevel()); else startLevel((G.lv + 1) % LV.length); } }
+  if (G.spin > 0) G.ang += dt * 16 * G.spin;
+  // 眼睛看手指
+  let lx = Math.sin(G.t * .7) * .5, ly = 0; for (const p of ptr.values()) { const e = toScr(car.eyes[0][0], car.eyes[0][1]), d = Math.hypot(p.x - e[0], p.y - e[1]) || 1; lx = (p.x - e[0]) / d; ly = (p.y - e[1]) / d; } G.look[0] = lerp(G.look[0], lx, Math.min(1, dt * 8)); G.look[1] = lerp(G.look[1], ly, Math.min(1, dt * 8));
+  if (G.photo) { G.photo.t += dt; if (G.photo.t > 1.9) G.photo = null; }
+  hintStep();
+}
+const DIG = k => typeof k === 'number' ? `数字${CN[k]}` : STK[k];
+function reveal() { const h = CARS[G.cfg.car].hides, list = G.cfg.hide; for (let i = 0; i < list.length; i++) { if (G.pop[i] > 0) G.pop[i] -= .02; if (G.found[i]) continue; let n = 0; eachCell(h[i][0], h[i][1], 42, c => n += L.mud.grid[c] + L.snow.grid[c]); if (n > 1) continue; G.found[i] = true; G.pop[i] = 1; const p = toScr(h[i][0], h[i][1]); burst(p[0], p[1], 14); Kit.sfx.ding(); const c = G.found.filter(Boolean).length, same = list.length > 1 && typeof list[0] === 'string'; Kit.say(same ? (c === list.length ? `一共${c === 2 ? '两' : CN[c]}个${STK[list[0]]}！` : `${CN[c]}！`) : `哇，是${DIG(list[i])}！`); } }
+function partyFx(dt) {
+  const c = G.cfg.car, car = CARS[c], s = V.s, a = { p: G.party }; if (G.st < .1) { Kit.confetti(V.W / 2, V.H * .3, { n: 70, colors: ['#cf6a45', '#e2ab4f', '#f4ecdc', '#6fa39b', '#33688c'] }); Kit.sfx.win(); Kit.say({ sedan: '洗干净啦，好开心！', fire: '升云梯，喷水啦！', digger: '挖掘机跟你挥挥手！', police: '警车准备出发！', bus: '小动物们上车啦！', trash: '垃圾变成小花啦！', train: '动车要出发啦！', plane: '螺旋桨转起来，要起飞啦！' }[c]); G.st = .1; G.horn = 0; }
+  if (G.st > 1.7 && !G.horn) { G.horn = 1; honk(c); G.hop = 1; if (c === 'police' || c === 'fire') for (let i = 0; i < 4; i++) Kit.tone({ freq: i % 2 ? 880 : 660, d: .22, t: .5 + i * .25, v: .07, type: 'triangle' }); }
+  if (c === 'fire' && G.party > .6) { const p = toScr(...car.tip(a)); for (let i = 0; i < 6; i++) emit(0, p[0], p[1], (260 + R() * 160) * s, (-300 - R() * 120) * s, (6 + R() * 6) * s, 1.6); } if (c === 'trash' && G.party > .7 && R() < dt * 12) { const p = toScr(...car.tip(a)); emit(6, p[0], p[1], (R() - .5) * 320 * s, (-380 - R() * 160) * s, 26 * s, 1.8, pickOne(['flower', 'heart', 'star'])); }
+  if (c === 'plane' && R() < dt * 14) emit(4, G.x + 380 * V.cs, V.gy - 260 * V.cs, -260, 0, 50 * s, .8); if (c === 'sedan' && R() < dt * 5) emit(6, G.x - 60 * V.cs + (R() - .5) * 200 * s, V.gy - 430 * V.cs, (R() - .5) * 160, -260 * s, 20 * s, 1.3, 'heart'); if (R() < dt * 3) { const p = toScr(100 + R() * 800, 180 + R() * 280); emit(3, p[0], p[1], 0, 0, (24 + R() * 30) * s, .7); }
+}
+/* ---------- 示范小手 ---------- */
+function hintStep() {
+  const h = G.L.help, st = G.stage; if (G.free || !['dirt', 'foam', 'rinse', 'dry', 'decor'].includes(st) || G.auto || G.dryT > 0) { G.hand = 0; return; }
+  const wait = G.hintN === 0 && h === 3 ? .8 : G.hintN === 0 && h === 2 && st !== 'decor' ? 3 : 6; if (ptr.size) { G.hand = 0; G.idle = Math.min(G.idle, wait - 1.5); if (![...ptr.values()].some(p => p.mode === 'tool')) return; }
+  if (G.idle > wait && !G.hand) { G.hand = .001; G.hintN++; if (st === 'decor') { if (G.L.want && !G.match && G.hintN > 1) hintWant(); } else if (G.hintN === 2 || G.hintN === 5) Kit.say({ gun: '试试水枪！', dryer: '用热风机吹雪！', sponge: '拿海绵搓一搓！', shower: '用花洒冲一冲！', towel: '用毛巾擦擦干！' }[rightTools()[0]] || ''); }
+}
+function hotCell(l, want) { let best = -1, bn = -1; for (let i = GW; i < l.grid.length - GW; i++) if (inside[i] && !!l.grid[i] === want) { let n = 0; for (const d of [-1, 1, -GW, GW, -GW - 1, GW + 1, 2, -2]) n += inside[i + d] && !!l.grid[i + d] === want ? 1 : 0; if (n > bn) { bn = n; best = i; } } return best < 0 ? [500, 380] : [cellX(best), cellY(best)]; }
+function drawHand(dt) {
+  if (!G.hand) return; if (G.hand === .001 || !G.handTo) { const l = G.stage === 'foam' ? L.foam : G.stage === 'rinse' ? L.foam : G.stage === 'dry' ? L.wet : L.mud.used && !L.mud.fade ? L.mud : L.snow; G.handTo = G.stage === 'decor' ? CARS[G.cfg.car].spots[0] : hotCell(l, G.stage !== 'foam'); }
+  G.hand += dt; const t = G.hand, s = V.s; let u = null; if (G.stage === 'decor') { if (G.match || (!G.L.want && G.cfg.st.length + (G.cfg.color !== CARS[G.cfg.car].color) > 0 && G.hintN % 2)) u = G.ui.find(u => u.id === 'done'); else if (!(G.tool === 'can')) u = G.ui.find(u => u.kind === 'item' && (G.itemHint ? u.it === G.itemHint : u.it === (COLS.find(k => COL[k][0] !== G.cfg.color && !G.L.want) || u.it))); } else if (!rightTools().includes(G.tool)) u = G.ui.find(u => u.tool === rightTools()[0]);
+  const [tx, ty] = toScr(...G.handTo), len = u && u.id === 'done' ? 1.8 : 3.4; let x, y, dn = 0; if (t > len) { G.hand = 0; G.handTo = null; G.idle = 0; return; }
+  const rub = q => [tx + Math.sin(q * 7) * 90 * s, ty + Math.sin(q * 3.5) * 26 * s];
+  if (u) { const ux = u.x + u.w / 2, uy = u.y + u.h / 2; if (t < .9 || u.id === 'done') { x = ux; y = uy + Math.max(0, .5 - t) * 80 * s; dn = Math.sin(t * 6) > .6 ? 1 : 0; } else { const k = clamp((t - .9) / .6, 0, 1), r = rub(Math.max(0, t - 1.5)); x = lerp(ux, r[0], ease(k)); y = lerp(uy, r[1], ease(k)); dn = 1; } } else {[x, y] = rub(t); dn = 1; }
+  g.save(); g.globalAlpha = clamp(Math.min(t * 5, (len - t) * 4), 0, 1); if (u && t > .9 && u.id !== 'done') { g.save(); g.globalAlpha *= .85; if (u.kind === 'tool') put(g, toolSpr(u.tool), x, y - 26 * s, s * .8); else itemArt(g, u, x, y - 26 * s, s * .8); g.restore(); } if (dn) { g.strokeStyle = '#fff'; g.lineWidth = 5 * s; g.beginPath(); g.arc(x, y, 24 * s, 0, TAU); g.stroke(); } put(g, handSpr, x + 12 * s, y + 74 * s - (dn ? 6 : 0) * s, s * (dn ? .96 : 1.04)); g.restore();
+}
+
+/* ========== 13. 画车与工具 ========== */
+const face = { mood: 0, joy: false, lx: 0, ly: 0, blink: 0, squint: 0, glow: 0 };
+const lay = l => { if (!l.used) return; g.globalAlpha *= clamp(l.alpha, 0, 1); g.drawImage(l.c, LX, LY, LW, LH); };
+const dl = l => { const a = g.globalAlpha; lay(l); g.globalAlpha = a; };
+function drawPlayCar(refl) {
+  const cfg = G.cfg, car = CARS[cfg.car], fancy = G.stage === 'party' || G.stage === 'leave' && !G.free, a = { p: fancy ? ease(G.party) : 0, t: G.t }, tilt = () => { g.save(); g.translate(500, 520 + (G.sag || 0)); g.rotate(G.pitch || 0); g.translate(-500, -520); };
+  tilt(); if (cfg.top) drawTop(g, cfg, G.t, fancy, -G.topDrop * 260 * G.topDrop);
+  if (fancy) { car.back(g, cfg.color, a); g.drawImage(L.core.c, LX, LY, LW, LH); car.front(g, cfg.color, a); } else g.drawImage(L.body.c, LX, LY, LW, LH); dl(L.old);
+  cfg.hide.forEach((k, i) => { const h = car.hides[i], b = cfg.hide.length > 2 ? .62 : .84; put(g, hideArt(k), h[0], h[1], b * (1 + Math.sin((G.pop[i] || 0) * 9) * .3 * (G.pop[i] || 0))); }); g.restore();
+  for (const w of car.wheels) wheel(g, w[0], w[1], w[2], cfg.rim, G.ang * 70 / w[2]);
+  tilt(); for (const s of cfg.st) put(g, sticker(s.k), s.x, s.y, .92 * (G.stPop && G.stPop[0] === s ? 1 + Math.sin(G.stPop[1] * 6) * .3 : 1));
+  if (refl) { dl(L.mud); dl(L.snow); dl(L.foam); g.restore(); return; }
+  face.mood = G.mood; face.joy = G.joyT > 0 && G.squint < .1; face.lx = G.look[0]; face.ly = G.look[1]; face.blink = G.blink; face.squint = G.squint; face.glow = G.stage === 'leave' || (G.stage === 'party' && Math.sin(G.t * 7) > .2) ? .85 : 0;
+  dl(L.oil); dl(L.mud); dl(L.snow); dl(L.wet); dl(L.foam); drawRest();
+  for (const f of live) if (f.t > 0) put(g, puff(f.k), f.x, f.y, f.s * back(Math.min(1, f.t / .26)));
+  drawEyes(g, car, cfg.color, face);
+  const beam = (fn, al) => { const t = L.tmp; t.g.save(); t.g.clearRect(LX, LY, LW, LH); fn(t.g); t.g.restore(); blit(t, L.mask, 'destination-in'); g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = al; g.drawImage(t.c, LX, LY, LW, LH); g.restore(); };
+  if (G.sweep >= 0 && !fancy) beam(q => { const x = lerp(-250, 1200, G.sweep / 1.3); q.fillStyle = lg(q, x - 130, 0, x + 130, 60, [0, 'rgba(255,240,206,0)'], [.35, 'rgba(255,240,206,.7)'], [.6, 'rgba(255,246,224,.85)'], [.68, 'rgba(255,240,206,.1)'], [.76, 'rgba(255,240,206,.5)'], [1, 'rgba(255,240,206,0)']); q.fillRect(LX, LY, LW, LH); }, 1);
+  else if (G.secT > 0 && G.zone) beam(q => {
+    const z = G.secI, ws = car.wheels, wm = wheelMid(car), sh = lg(q, 0, LY, 0, LY + LH, '#fff0d0', '#c9a870'); q.fillStyle = sh;
+    if (z > 3 && !ZONES[cfg.car].low) { for (const w of ws) if ((w[0] < wm) === (z === 4)) circ(q, w[0], w[1], w[2] + 6, sh); return; }
+    for (let i = 0; i < G.zone.length; i++) if (G.zoneAll[i] === z) q.fillRect(cellX(i) - 13, cellY(i) - 13, 26, 26);
+    if (z < 4) { q.globalCompositeOperation = 'destination-out'; for (const w of ws) circ(q, w[0], w[1], w[2] + 10, '#000'); }
+  }, G.secT * .75);
+  g.restore();
+}
+function carGroup() {
+  const { cs, gy, s } = V; if (CARS[G.cfg.car].rail) { for (let x = 20 * s; x < V.W; x += 62 * s) { g.fillStyle = '#4a3a2c'; g.fillRect(x, gy + 9 * s, 34 * s, 10 * s); g.fillStyle = 'rgba(255,232,190,.22)'; g.fillRect(x, gy + 9 * s, 34 * s, 1.6 * s); } g.fillStyle = '#14262a'; g.fillRect(0, gy + 2 * s, V.W, 9 * s); g.fillStyle = '#c3c6ba'; g.fillRect(0, gy, V.W, 3.5 * s); }
+  const up = clamp(1 + G.bounce / (260 * s), .2, 1), ox = carOX();
+  if (G.bounce > -60 * s) { g.save(); g.beginPath(); g.rect(0, gy + 4 * s, V.W, V.H); g.clip(); g.save(); g.globalAlpha = .26; g.translate(ox, gy + 5 * s + 560 * cs * .5 - G.bounce * .4); g.scale(cs, -cs * .5); drawPlayCar(true); g.restore(); g.save(); g.globalAlpha = .62 * up; g.transform(cs, 0, -.62 * cs, -.46 * cs, ox + .62 * cs * 560, gy + 3 * s + .46 * cs * 560); g.drawImage(L.shade.c, LX, LY, LW, LH); g.restore(); g.restore(); }
+  soft(g, G.x, gy + 3 * s, 500 * cs * up, 17 * s, '#04161b', .85 * up); for (const w of CARS[G.cfg.car].wheels) soft(g, ox + w[0] * cs, gy + 2 * s, w[2] * 1.15 * cs, 9 * s, '#020c0f', .9 * up);
+  g.save(); g.translate(ox, carOY()); g.scale(cs, cs); if (CARS[G.cfg.car].fly && G.stage === 'leave') { g.translate(400, 500); g.rotate(-clamp(G.st - .5, 0, .5) * .5); g.translate(-400, -500); } drawPlayCar(false); g.restore();
+}
+function drawHeld(dt) {
+  if (!G.tool || G.scene !== 'play') return; let p = null; for (const q of ptr.values()) if (q.mode === 'tool') p = q; if (!p || !G.held) return;
+  const s = V.s, k = G.tool, T = TOOL[k], cx = p.x, cy = p.y - lift(), t = G.t, sc = s * .98; toolPos.tilt = lerp(toolPos.tilt, clamp((cx - toolPos.x) * .02, -.3, .3), .25); toolPos.x = lerp(toolPos.x, cx, .6); toolPos.y = cy;
+  const water = (n, w0, w1, x0, y0, c) => { g.save(); g.lineCap = 'round'; g.beginPath(); const dx = cx - x0, dy = cy - y0, d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d; g.moveTo(x0 + nx * w0, y0 + ny * w0); g.lineTo(cx + nx * w1, cy + ny * w1); g.quadraticCurveTo(cx + dx * .3, cy + dy * .3, cx - nx * w1, cy - ny * w1); g.lineTo(x0 - nx * w0, y0 - ny * w0); g.fillStyle = c; g.fill(); for (let i = 0; i < n; i++) { const o = (i / (n - 1) - .5) * 2, f = (t * 5 + i * .37) % 1; g.strokeStyle = i % 2 ? 'rgba(255,252,240,.9)' : 'rgba(186,216,212,.85)'; g.lineWidth = (1.6 + (i % 3)) * s; g.beginPath(); g.moveTo(lerp(x0 + nx * w0 * o, cx + nx * w1 * o, f * .7), lerp(y0 + ny * w0 * o, cy + ny * w1 * o, f * .7)); g.lineTo(lerp(x0 + nx * w0 * o, cx + nx * w1 * o, f * .7 + .3), lerp(y0 + ny * w0 * o, cy + ny * w1 * o, f * .7 + .3)); g.stroke(); } g.restore(); };
+  let ox = 0, oy = 0;
+  if (T.tip) { ox = (k === 'gun' ? 78 : 66) * s; oy = (k === 'gun' ? 62 : 54) * s; const x0 = cx + ox, y0 = cy + oy;
+    if (k !== 'dryer') { const hx = x0 + 110 * s, hy = y0 + 130 * s; g.lineCap = 'round'; for (const [c, w] of [['rgba(6,24,30,.45)', 19], [k === 'gun' ? '#a9523a' : '#5d7b7c', 13], ['rgba(255,240,212,.4)', 3]]) { g.strokeStyle = c; g.lineWidth = w * s; g.beginPath(); g.moveTo(hx, hy); g.bezierCurveTo(hx + 60 * s, hy + 120 * s, V.W - 160 * s, V.gy + 90 * s, V.W + 30, V.gy + 10 * s); g.stroke(); } }
+    if (k === 'gun') { water(7, 7 * s, 40 * s, x0, y0, 'rgba(226,240,234,.55)'); const q = 1 + Math.sin(t * 50) * .12; put(g, mist, cx, cy, s * q); soft(g, cx, cy, 58 * s * q, 50 * s * q, '#ffffff', .95); for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + t * 9, d = (44 + (i * 31 + t * 160) % 44) * s; line(g, new Path2D(`M${cx + Math.cos(a) * d * .5} ${cy + Math.sin(a) * d * .5}L${cx + Math.cos(a) * d} ${cy + Math.sin(a) * d}`), '#fffaf0', 2.6 * s, .8); } }
+    if (k === 'shower') water(9, 34 * s, 60 * s, x0, y0, 'rgba(222,238,232,.26)');
+    if (k === 'dryer') { g.save(); for (let i = 0; i < 4; i++) { const f = (t * 2.2 + i / 4) % 1; g.globalAlpha = (1 - f) * .85; g.strokeStyle = i % 2 ? '#f4d194' : '#e39a64'; g.lineWidth = 8 * s; g.lineCap = 'round'; const a = Math.atan2(cy - y0, cx - x0), d = f * 110 * s; g.beginPath(); g.arc(x0, y0, 10 * s + d, a - .42, a + .42); g.stroke(); } g.restore(); }
+  } else if (k === 'can') { ox = 58 * s; oy = 28 * s; g.save(); g.globalAlpha = .6; g.fillStyle = solid(G.canC); g.beginPath(); g.moveTo(cx + 44 * s, cy + 14 * s); g.lineTo(cx - 24 * s, cy - 44 * s); g.quadraticCurveTo(cx - 62 * s, cy + 6 * s, cx - 14 * s, cy + 48 * s); g.fill(); g.restore(); }
+  g.save();
+  if (k === 'can') { g.translate(cx + ox, cy + oy); g.scale(sc, sc); g.translate(-10, 6); put(g, toolSpr('can', G.canC), 30 + 20, 30 + 26 + 10, 1); }
+  else if (T.tip) { g.translate(cx + ox, cy + oy); g.scale(sc, sc); g.rotate(Math.sin(t * 45) * .012); put(g, toolSpr(k), -T.ox, -T.oy, 1); }
+  else { g.translate(cx, cy - 8 * s); g.rotate(toolPos.tilt); g.scale(sc * (1 + G.speed * .06), sc * (1 - G.speed * .07)); g.save(); g.globalAlpha = .28; oval(g, 6, 40, 72, 34, '#08222a'); g.restore(); put(g, toolSpr(k), 0, 0, 1); }
+  g.restore();
+}
+function drawWant() { // 顾客画的“我想要这样”
+  if (G.scene !== 'play' || G.stage !== 'decor' || !G.L.want) return; const [x, y, w, h] = V.want, s = V.s, k = back(clamp(G.st * 2.5, 0, 1)), W0 = G.L.want;
+  if (!G.wantSpr) { const c = freshCfg(G.cfg.car); c.color = COL[W0.color][0]; if (W0.rim) c.rim = W0.rim; if (W0.top) c.top = W0.top; const sp = CARS[c.car].spots; for (let i = 0; i < (W0.st ? W0.n || 1 : 0); i++) c.st.push({ k: W0.st, x: sp[i][0], y: sp[i][1] }); const q = mk(500, 264), qg = q.getContext('2d'); qg.scale(.47, .47); qg.translate(30, -18); drawCar(qg, c); q.w = 250; q.h = 132; G.wantSpr = q; }
+  g.save(); g.translate(x + w / 2, y + h * .5); g.rotate(-.018); g.scale(k, k); g.translate(-x - w / 2, -y - h * .5); paper(x, y, w, h, 7 * s, 1); part(g, P2(x + w / 2 - 26 * s, y - 9 * s, 52 * s, 18 * s, 2 * s), '#cdb98c', { lw: 0 }); g.save(); g.clip(P2(x + 10 * s, y + 12 * s, w - 20 * s, h * .64, 3 * s)); vignette(g, x + 10 * s, y + 12 * s, w - 20 * s, h * .64, 0); g.restore();
+  put(g, G.wantSpr, x + w / 2, y + h * .375, Math.min(w / 270, h * .64 / 132)); const ws = wants(), d = Math.min(w / ws.length, 62 * s); ws.forEach((q, i) => { const cx = x + w / 2 + (i - (ws.length - 1) / 2) * d, cy = y + h - 30 * s, r = 23 * s; circ(g, cx, cy, r, q.ok ? 'rgba(84,133,111,.28)' : 'rgba(36,71,76,.1)'); if (q.tab === 'color') { const m = Object.keys(MIX).find(k => MIX[k] === q.it); if (G.L.mix && m && (G.doneTry || G.hintN > 1 || G.L.help > 0)) { const [a, b] = m.split('+'); circ(g, cx - 7 * s, cy, 12 * s, COL[a][0]); g.globalAlpha = .85; circ(g, cx + 7 * s, cy, 12 * s, COL[b][0]); g.globalAlpha = 1; } else circ(g, cx, cy, 15 * s, COL[q.it][0] === 'rainbow' ? lg(g, cx - 15 * s, 0, cx + 15 * s, 0, ...RB) : COL[q.it][0]); } else if (q.tab === 'sticker') { put(g, sticker(q.it), cx, cy, .36 * s); if (q.n > 1) { circ(g, cx + 17 * s, cy - 15 * s, 11 * s, CORAL); g.fillStyle = '#fff'; g.font = `600 ${16 * s}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(q.n, cx + 17 * s, cy - 14 * s); } } else if (q.tab === 'rim') wheel(g, cx, cy, 18 * s, q.it, 0); else { g.save(); g.translate(cx, cy + 14 * s); g.scale(.34 * s, .34 * s); topArt(g, q.it); g.restore(); }
+    if (q.ok) { line(g, new Path2D(`M${cx - 9 * s} ${cy + 2 * s}L${cx - 2 * s} ${cy + 9 * s}L${cx + 12 * s} ${cy - 9 * s}`), '#f4ecdc', 9 * s); line(g, new Path2D(`M${cx - 9 * s} ${cy + 2 * s}L${cx - 2 * s} ${cy + 9 * s}L${cx + 12 * s} ${cy - 9 * s}`), '#3f7a62', 4.6 * s); } }); g.restore();
+}
+/* ---------- 标题 ---------- */
+const titleSpr = () => spr('title', 860, 150, q => { q.font = `500 78px ${FONT}`; q.textAlign = 'center'; q.textBaseline = 'middle'; [...'泡泡洗车店'].forEach((c, i) => { const x = (i - 2) * 118; q.fillStyle = 'rgba(255,246,224,.55)'; q.fillText(c, x + .5, 2); q.fillStyle = '#23484d'; q.fillText(c, x, 0); }); }, 2);
+function initTitle() { setupCar(Object.assign(freshCfg('sedan'), { st: [] })); G.mood = 1; for (const [x, y, s] of [[330, 226, .5], [380, 200, .62], [450, 188, .66], [520, 192, .5], [100, 340, .6], [160, 318, .66], [230, 306, .5], [82, 396, .5], [84, 450, .5], [560, 480, .5], [500, 488, .4], [610, 488, .4], [300, 300, .36]]) put(L.foam.g, puff(R() * PUFFS | 0), x, y, s); L.foam.used = true; }
+function render(dt) {
+  const { W, H, s } = V; drawScene(dt);
+  if (G.scene === 'title') { G.x = W / 2; G.look[0] = Math.sin(G.t * .8) * .7; carGroup(); drawParts(g, dt); }
+  else if (G.scene === 'play') { carGroup(); drawParts(g, dt); }
+  else { g.fillStyle = G.scene === 'album' ? 'rgba(10,32,38,.8)' : 'rgba(10,32,38,.62)'; g.fillRect(0, 0, W, H); drawParts(g, dt); }
+  for (const b of floats) put(g, bubbleSpr, b.x, b.y, b.r / 54 * Math.min(1, b.born * 4) * (1 + Math.sin(b.t * 5) * .03));
+  if (G.scene === 'title') { const k = ease(clamp(G.t, 0, 1)); put(g, titleSpr(), W / 2, V.bar + (V.port ? 110 : 66) * s, Math.min(W * .93 / 860, s) * lerp(.96, 1, k)); }
+  if (G.scene === 'title' || G.scene === 'play') drawAir();
+  drawWant(); drawUI(); drawHeld(dt);
+  for (const p of ptr.values()) if (p.mode === 'item' && Math.hypot(p.x - p.sx, p.y - p.sy) > 10) itemArt(g, p.u, p.x, p.y - 34 * s, 1.15 * s);
+  drawHand(dt);
+  if (G.photo) { const t = G.photo.t, k = back(clamp(t * 3, 0, 1)), o = ease(clamp((t - 1.35) / .5, 0, 1)); g.save(); g.translate(lerp(W / 2, 140, o), lerp(H * .4, 48, o)); g.rotate(-.07 + o * .4); put(g, photoSpr(G.photo.e), 0, 0, k * lerp(1.7 * s, .1, o)); g.restore(); }
+  if (G.zoom) { G.zoom.t += dt; const z = G.zoom, k = back(clamp(z.t * 3, 0, 1)); g.fillStyle = 'rgba(6,24,30,.72)'; g.fillRect(0, 0, W, H); g.save(); g.translate(W / 2, H * .48); const w = Math.min(W * .86, H * .84); g.scale(k * w / 1120, k * w / 1120); g.rotate(-.012); g.fillStyle = '#f7f0e1'; g.fill(rr(-560, -490, 1120, 980, 14)); const d = rr(-510, -440, 1020, 780, 6); clipDo(g, d, () => { vignette(g, -510, -440, 1020, 780, 0); g.translate(-490, -300 + Math.abs(Math.sin(G.t * 4)) * -5); g.scale(.98, .98); const f = { mood: 1, joy: Math.sin(G.t * 2) > .4, lx: 0, ly: 0, blink: G.blink, squint: 0, glow: .4 }; drawCar(g, z.e, { a: { p: ease(clamp(z.t - .4, 0, 1)), t: G.t }, face: f, ang: G.t * 3 }); }); for (let i = 0; i < 3; i++) { star(g, (i - 1) * 90, 414, 28); g.fillStyle = AMBER; g.fill(); } g.restore(); }
+  if (G.flash > 0) { g.fillStyle = `rgba(255,255,255,${G.flash})`; g.fillRect(0, 0, W, H); }
+}
+initTitle(); rebuildUI();
+Kit.loop(dt => { update(dt); render(dt); });
+
+/* ========== 14. 测试口 ========== */
+window.__test = {
+  G, L, V, CARS, LV, ZONES, state: () => ({ scene: G.scene, stage: G.stage, lv: G.lv, tool: G.tool, progress: progress(), match: G.match, tab: G.tab, color: colKey(G.cfg.color), stickers: G.cfg.st.length, rim: G.cfg.rim, top: G.cfg.top }),
+  goto: startLevel, free: startFree, menu: p => { G.page = p || 0; toScene('menu'); }, album: () => toScene('album'), ui: () => G.ui.map(u => ({ id: u.id, x: u.x + u.w / 2, y: u.y + u.h / 2, w: u.w, h: u.h })), rightTools, wants, mixStep, toScr,
+  // 还没弄好的地方（屏幕坐标，已经算上手指上方的偏移）
+  target() { const l = G.stage === 'dirt' ? L[TOOL[G.tool]?.layer] || L.mud : G.stage === 'dry' ? L.wet : G.stage === 'decor' ? L.old : L.foam, p = toScr(...hotCell(l, G.stage !== 'foam')); return [p[0], p[1] + lift()]; }
+};
+</script>
+</body>
+</html>
