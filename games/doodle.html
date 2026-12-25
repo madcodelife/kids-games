@@ -9,52 +9,54 @@
   canvas { display: block; }
 </style>
 <script src="../kit.js"></script>
+<script src="../sound.js"></script>
+<script src="../songs.js"></script>
 </head>
 <body>
 <canvas id="c"></canvas>
 <script>
 'use strict';
 /* ============================================================
-   画条路，车就跑 —— 细腻的粉笔与粉彩，一屏一种光
-   目录：1 基础  2 底纸与粉笔  3 手绘小图  4 声音  5 线条与路
-        6 粒子  7 关卡数据  8 关卡场景  9 自由画板  10 开始/选关  11 输入与主循环
-   世界坐标固定 1180x820，按“全部放得下”缩放；底纸铺满整个屏幕。
+   Draw a road, watch it drive: fine chalk and pastel, one light per screen
+   Contents: 1 basics  2 papers and chalk  3 drawings  4 sound  5 strokes and roads
+        6 particles  7 level data  8 level scene  9 free board  10 title and level select  11 input and main loop
+   World is fixed at 1180x820 and scaled to fit; the paper fills the screen.
    ============================================================ */
 
-/* ---------- 1 基础 ---------- */
+/* ---------- 1 basics ---------- */
 const W = 1180, H = 820, TAU = Math.PI * 2;
 const $c = document.getElementById('c');
 let g, vw = 1180, vh = 820, S = 1, ox = 0, oy = 0, R = 1;
-let T = 0, boil = 0;                       // 总时间；手绘抖动的当前帧 0/1/2
+let T = 0, boil = 0;                       // total time; current hand-drawn jitter frame 0/1/2
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const hyp = Math.hypot;
 const rnd = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
 const pickOne = a => a[Math.random() * a.length | 0];
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const J = new Float32Array(1024); { const r = rng(7); for (let i = 0; i < 1024; i++) J[i] = r() * 2 - 1; } // 预先算好的抖动表
+const J = new Float32Array(1024); { const r = rng(7); for (let i = 0; i < 1024; i++) J[i] = r() * 2 - 1; } // precomputed jitter table
 const back = t => { t = clamp(t, 0, 1); const c = 1.9; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 function mk(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
 const sx = x => x * S + ox, sy = y => y * S + oy, wx = x => (x - ox) / S, wy = y => (y - oy) / S;
 
-/* ---------- 2 色彩、底纸与粉笔 ----------
-   每一章只有一种光：lit 是天光，sh 是影子色；所有固有色都先过 G() 染上这一屏的光再用。
-   光永远从左上来，影子落向右下（SHX/SHY 是每单位高度的影长）。 */
+/* ---------- 2 colour, papers and chalk ----------
+   Each chapter has one light: lit is the sky light, sh the shadow colour; every local colour goes through G() to be tinted by it.
+   Light always comes from the upper left, shadows fall lower right (SHX/SHY is shadow length per unit of height). */
 const SHX = .78, SHY = .4;
 const COL = { red: '#d2492f', yellow: '#eab04a', blue: '#3a7ca5', green: '#5a9a7a', pink: '#e29a92', orange: '#e07f3e', purple: '#85759f', white: '#f6eedd', gray: '#a9b0ae', brown: '#9b6b47', teal: '#4d9a97', dark: '#3a4248', cream: '#f6e6c6' };
 const SKINS = {
-  // 蓝灰石板：奶白粉笔为主，只另外拿三支——赭黄、砖红、灰蓝
+  // blue-grey slate: mostly cream chalk plus three more, ochre, brick red and grey blue
   board:   { dark: 1, chalk: 1, bg: ['#46535f', '#33404c', '#212b36'], reg: ['#3a4753', '#3d4a55', '#36434f'], lit: '#fff0d2', amb: '#33404c', sh: '#121a24', sa: .55, k: 0, line: '#efe6d2', road: '#4c5862', road2: '#3f4b56', edge: '#efe6d2', dash: '#d9cdb2', water: ['#5b7488', '#3c5265'], bank: '#cfc8b8', deck: '#a98a5e', tie: '#b39a70', rail: '#efe6d2', leaf: '#7d95a3', ghost: '#f2cf8c', ui: '#efe6d2', uib: 'rgba(24,32,42,.42)' },
-  // 午后的牛皮纸
+  // kraft paper in the afternoon
   kraft:   { dark: 0, bg: ['#e8cb9c', '#d8b480', '#bd935f'], reg: ['#d0a873', '#cdae7c', '#dfbf8d'], lit: '#fff0cf', amb: '#c98a55', sh: '#7c3f2c', sa: .42, k: .1, line: '#5b3527', road: '#574c55', road2: '#6b5d63', edge: '#fbeccb', dash: '#f0cf94', water: ['#8fa8a3', '#6b8b8c'], bank: '#fbf0d8', deck: '#b87443', tie: '#7d4e33', rail: '#4c4450', leaf: '#8a9a56', ghost: '#fffaf0', ui: '#5b3527', uib: 'rgba(255,241,212,.6)' },
-  // 清晨的蓝晒纸，雾里的山
+  // early-morning blueprint, hills in mist
   blue:    { dark: 1, bg: ['#a9c9c9', '#4d86a0', '#1d4a6c'], reg: ['#4b93a0', '#3a7f93', '#2b6a84'], lit: '#fff3d6', amb: '#2f7288', sh: '#0c3350', sa: .45, k: .13, line: '#fbf3df', road: '#fbf1d9', road2: '#e3d5b4', edge: '#c9b78f', dash: '#c9b78f', water: ['#5fb3bd', '#2d7c92'], bank: '#fbf3df', deck: '#e3d5b4', tie: '#9cc9d0', rail: '#ffffff', leaf: '#3f8781', ghost: '#ffe9ae', ui: '#fbf3df', uib: 'rgba(14,56,80,.42)' },
-  // 黄昏的高空
+  // high sky at dusk
   sky:     { dark: 1, bg: ['#e9b48e', '#7f8fa0', '#26394f'], reg: ['#e9b48e', '#c99a86', '#8f939d'], lit: '#ffe0bd', amb: '#5d6583', sh: '#1f2d4b', sa: .4, k: .13, line: '#fff2dd', road: '#ece0c4', road2: '#cdbf9f', edge: '#a8997b', dash: '#a3906c', water: ['#6d8cab', '#4a6b8f'], bank: '#ffe9cf', deck: '#c8935c', tie: '#a87a50', rail: '#f0e8d6', leaf: '#5f8a70', ghost: '#ffe2a8', ui: '#fff2dd', uib: 'rgba(30,46,74,.42)' },
-  // 雪后斜阳
+  // low sun after snow
   snow:    { dark: 0, bg: ['#fffaf0', '#eceef0', '#c3d2e3'], reg: ['#e3e8ec', '#f3f0e9', '#dbe2ea'], lit: '#fff4e0', amb: '#9fb6d2', sh: '#4f73a8', sa: .34, k: .1, line: '#415878', road: '#4e637f', road2: '#627894', edge: '#fffaf0', dash: '#f6d9a0', water: ['#9cc8d8', '#6fa7c2'], bank: '#ffffff', deck: '#b87443', tie: '#7d5a45', rail: '#51617a', leaf: '#5f8c86', ghost: '#e0713f', ui: '#415878', uib: 'rgba(255,255,255,.62)' },
-  // 夕阳下的陶土
+  // terracotta at sunset
   scratch: { dark: 0, bg: ['#e6c3a8', '#d3a48b', '#b17f6c'], reg: ['#cb9a82', '#d9ad94', '#c4917b'], lit: '#fff0dc', amb: '#c47a68', sh: '#8a3f3c', sa: .42, k: .09, line: '#6a3438', road: '#5a4a57', road2: '#6e5b65', edge: '#fff0da', dash: '#f3c998', water: ['#7fb5b3', '#4d8f97'], bank: '#fff0da', deck: '#b87443', tie: '#7d4e33', rail: '#51434f', leaf: '#8f9468', ghost: '#fffaf0', ui: '#6a3438', uib: 'rgba(255,240,222,.58)' },
 };
 for (const k in SKINS) { SKINS[k].id = k; SKINS[k].cache = new Map(); }
@@ -62,7 +64,7 @@ let skin = SKINS.board;
 const hex = c => { const n = parseInt(c.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; }, rgb = a => `rgb(${a.map(v => clamp(Math.round(v), 0, 255)).join()})`;
 const mix = (a, b, t) => { a = hex(a); b = hex(b); return '#' + a.map((v, i) => clamp(Math.round(v + (b[i] - v) * t), 0, 255).toString(16).padStart(2, '0')).join(''); };
 const rgba = (c, a) => `rgba(${hex(c).join()},${a})`;
-// 石板上的四支粉笔：任何固有色都换成最近的那一支，再按原来的明暗压深或提亮
+// Four chalks on slate: any local colour becomes the nearest one, then darkened or lightened to match
 const PIG = {
   board:   { cream: '#ece2cc', ochre: '#d9ac60', brick: '#c26c53', slate: '#839fb1', sage: '#8fa596', deep: '#1f2934' },
   kraft:   { cream: '#fbf0d8', ochre: '#d99b45', brick: '#b1513a', slate: '#5b7d86', sage: '#8a8b5c', deep: '#4a2f2b' },
@@ -74,31 +76,31 @@ const PIG = {
 function chalk(c) {
   const M = skin.pens || (skin.pens = new Map()); let v = M.get(c); if (v) return v; const P = PIG[skin.id];
   const [r, gg, b] = hex(c), mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), d = mx - mn, l = (r * .3 + gg * .59 + b * .11) / 255; let h = 0; if (d) h = mx === r ? ((gg - b) / d + 6) % 6 : mx === gg ? (b - r) / d + 2 : (r - gg) / d + 4; h *= 60;
-  if (l < .3 && d < 40) { v = mix(P.deep, P.slate, clamp(l * 1.1 - .06, 0, .4)); M.set(c, v); return v; } // 轮胎、眼睛：最深的那一笔
+  if (l < .3 && d < 40) { v = mix(P.deep, P.slate, clamp(l * 1.1 - .06, 0, .4)); M.set(c, v); return v; } // tyres and eyes: the darkest mark
   const k = d / (mx || 1) < .24 ? (l < .45 ? 'slate' : 'cream') : h < 20 || h > 320 ? 'brick' : h < 66 ? 'ochre' : h < 172 ? 'sage' : 'slate', L0 = { cream: .88, ochre: .66, brick: .46, slate: .45, sage: .52 }[k], q = l - L0;
   v = q < 0 ? mix(P[k], P.deep, clamp(-q * 1.5, 0, .85)) : mix(P[k], P.cream, clamp(q * 1.2, 0, .6)); M.set(c, v); return v;
 }
 const G = chalk;
 
-// 粉末颗粒：细密、带一点方向，像粉彩纸的纹理
+// Powder grain: fine and slightly directional, like pastel paper
 const GR = 256, grainA = new Float32Array(GR * GR);
 {
   const r = rng(42), lay = (nx, ny) => { const lo = new Float32Array(nx * ny); for (let i = 0; i < lo.length; i++) lo[i] = r(); return (x, y) => { const fx = x / GR * nx, fy = y / GR * ny, i = fx | 0, j = fy | 0, u = smooth(fx - i), v = smooth(fy - j), q = (a, b) => lo[(b % ny) * nx + a % nx]; return lerp(lerp(q(i, j), q(i + 1, j), u), lerp(q(i, j + 1), q(i + 1, j + 1), u), v); }; };
   const a = lay(128, 128), b = lay(24, 24), c = lay(40, 128); for (let y = 0; y < GR; y++) for (let x = 0; x < GR; x++) grainA[y * GR + x] = clamp(.5 + (a(x, y) - .5) * .3 + (b(x, y) - .5) * .12 + (c(x, y) - .5) * .3 + (r() - .5) * .62, 0, 1);
 }
 function tile(f) { const c = mk(GR, GR), q = c.getContext('2d'), im = q.createImageData(GR, GR), d = im.data; for (let i = 0; i < GR * GR; i++) { const o = f(grainA[i], i); d[i * 4] = o[0]; d[i * 4 + 1] = o[1]; d[i * 4 + 2] = o[2]; d[i * 4 + 3] = o[3]; } q.putImageData(im, 0, 0); return c; }
-// 粉彩肌理：亮颗粒和暗颗粒，叠在每个表面上；holesTile 只在边缘啃掉一点点
+// Pastel texture: light and dark grain on every surface; holesTile only nibbles the edges
 const toothTile = tile(k => k > .5 ? [255, 246, 226, clamp((k - .5) * 3.4, 0, 1) * 74] : [30, 26, 40, clamp((.5 - k) * 3.4, 0, 1) * 62]);
-// 侧锋颗粒：沿右上方向拉长，像粉笔平着抹过石板
+// Side-of-chalk grain: stretched towards the upper right, like chalk dragged flat over slate
 const sideA = new Float32Array(GR * GR); { const r = rng(7), mkL = (nx, ny) => { const lo = new Float32Array(nx * ny); for (let i = 0; i < lo.length; i++) lo[i] = r(); return (u, v) => { const fx = u / GR * nx, fy = v / GR * ny, i = fx | 0, j = fy | 0, a = smooth(fx - i), b = smooth(fy - j), q = (x, y) => lo[(y % ny) * nx + x % nx]; return lerp(lerp(q(i, j), q(i + 1, j), a), lerp(q(i, j + 1), q(i + 1, j + 1), a), b); }; }, A = mkL(74, 9), B = mkL(128, 30); for (let y = 0; y < GR; y++) for (let x = 0; x < GR; x++) { const u = (x + y) % GR, v = (x - y + GR) % GR; sideA[y * GR + x] = clamp(.5 + (A(u, v) - .5) * .62 + (B(u, v) - .5) * .5 + (r() - .5) * .3, 0, 1); } }
 const sideOf = new Map(); function sideTile() { let t = sideOf.get(skin.id); if (!t) { const d = hex(mix(PIG[skin.id].deep, skin.bg[1], skin.dark ? .5 : .12)); sideOf.set(skin.id, t = tile((_, i) => [d[0], d[1], d[2], clamp((.52 - sideA[i]) * 4, 0, 1) * (skin.dark ? 150 : 84)])); } return t; }
 const holesTile = tile(k => [0, 0, 0, k < .42 ? clamp((.42 - k) * 7, 0, 1) * 255 : 0]), inks = new Map();
 function ink(color) { let p = inks.get(color); if (!p) { const [r, gg, b] = hex(color); inks.set(color, p = g.createPattern(tile(k => [r, gg, b, clamp((k - .3) * 4.2, .04, 1) * 255]), 'repeat')); } return p; }
 
-// 柔软的有机轮廓，用来画地形色块
+// soft organic outlines for terrain patches
 function organic(r, cx, cy, rx, ry, n = 9, wob = .3) { const P = []; for (let i = 0; i < n; i++) { const a = i / n * TAU, k = 1 - wob / 2 + r() * wob; P.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]); } const p = new Path2D(); for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], z = P[(i + n - 1) % n]; if (!i) p.moveTo((z[0] + a[0]) / 2, (z[1] + a[1]) / 2); p.quadraticCurveTo(a[0], a[1], m[0], m[1]); } p.closePath(); return p; }
 
-// 整张底纸：光、远近、地形色块、肌理一次画好
+// Whole paper painted once: light, distance, terrain patches, texture
 function bakeBg(sk, w, h, res, scene, seed = 1) {
   const c = mk(w * res, h * res), q = c.getContext('2d'); q.scale(res, res); q.lineCap = q.lineJoin = 'round';
   const r = rng(seed * 977 + sk.id.length * 91), big = Math.max(w, h), side = sk.id === 'blue' || sk.id === 'sky';
@@ -107,18 +109,18 @@ function bakeBg(sk, w, h, res, scene, seed = 1) {
   q.fillStyle = gr; q.fillRect(0, 0, w, h);
   const glow = (x, y, rad, col, a) => { const k = q.createRadialGradient(x, y, 0, x, y, rad); k.addColorStop(0, rgba(col, a)); k.addColorStop(.4, rgba(col, a * .4)); k.addColorStop(1, rgba(col, 0)); q.fillStyle = k; q.fillRect(0, 0, w, h); };
   const u = Math.min(w / W, h / H) || 1;
-  if (sk.chalk) { // 黑板擦来回抹过的弧、没擦净的旧粉笔灰、几道细划痕
+  if (sk.chalk) { // eraser arcs, leftover chalk dust, a few fine scratches
     glow(w * .24, h * .1, big * .7, sk.lit, .13);
     for (let i = 0; i < 9; i++) { const x = r() * w, y = r() * h, R0 = (150 + r() * 240) * u, a0 = -2.7 + r() * 1.6, n = 30, bw = (54 + r() * 40) * u; for (let k = 0; k < n; k++) { q.strokeStyle = rgba(r() < .8 ? '#dfe4e2' : sk.sh, .008 + r() * r() * .05); q.lineWidth = (.6 + r() * 4) * u; q.beginPath(); q.ellipse(x, y + R0, R0 * 1.5, R0 + (k / n - .5) * bw, -.12, a0 + r() * .16, a0 + 1 + r() * .35); q.stroke(); } }
     for (let i = 0; i < 7; i++) { const x = r() * w, y = r() * h, rr = (120 + r() * 200) * u, k = q.createRadialGradient(x, y, 0, x, y, rr); k.addColorStop(0, 'rgba(214,222,222,.075)'); k.addColorStop(1, 'rgba(214,222,222,0)'); q.fillStyle = k; q.fillRect(x - rr, y - rr, rr * 2, rr * 2); }
     q.strokeStyle = '#e8e2d2'; for (let i = 0; i < 6; i++) { const x = r() * w, y = r() * h, z = (26 + r() * 30) * u; q.globalAlpha = .05; q.lineWidth = 2.4 * u; q.beginPath(); if (i % 3 === 0) { q.arc(x, y, z, 0, TAU); q.moveTo(x + z * .6, y); q.arc(x, y, z * .6, 0, TAU); } else if (i % 3 === 1) { q.moveTo(x - z, y); q.lineTo(x, y - z); q.lineTo(x + z, y); q.lineTo(x + z, y + z); q.lineTo(x - z, y + z); q.closePath(); } else for (let k = 0; k < 4; k++) { q.moveTo(x + k * z, y); q.quadraticCurveTo(x + k * z + z / 2, y - z * .8, x + k * z + z, y); } q.stroke(); }
     for (let i = 0; i < 26; i++) { const x = r() * w, y = r() * h, l = (20 + r() * 110) * u; q.globalAlpha = .05 + r() * .08; q.strokeStyle = r() < .6 ? '#e8ebe8' : '#10171f'; q.lineWidth = .7; q.beginPath(); q.moveTo(x, y); q.lineTo(x + l, y - l * (.1 + r() * .4)); q.stroke(); } q.globalAlpha = 1;
-  } else if (!side) { // 俯视的地形：大块、低对比、带一道受光的边
+  } else if (!side) { // terrain from above: large, low contrast, one lit edge
     const spots = [[.02, .1], [.98, .92], [.95, .06], [.06, .96], [.55, 1.05], [.5, -.06]]; spots.forEach(([a, b], i) => { if (i > 3 && r() < .4) return; const p = organic(r, a * w, b * h, (.15 + r() * .15) * w, (.17 + r() * .16) * h), t = sk.reg[i % 3]; q.save(); q.translate(4 * u, 6 * u); q.fillStyle = rgba(sk.sh, .1); q.fill(p); q.restore(); q.globalAlpha = .55; q.fillStyle = t; q.fill(p); q.globalAlpha = 1; q.save(); q.clip(p); q.strokeStyle = rgba(sk.lit, .16); q.lineWidth = 4 * u; q.stroke(p); for (let k = 1; k < 4; k++) { q.strokeStyle = rgba(sk.sh, .035); q.lineWidth = 60 * k * u; q.stroke(p); } q.restore(); });
-    for (let i = 0; i < 90; i++) { const x = r() * w, y = r() * h, l = (60 + r() * 260) * u; q.strokeStyle = r() < .6 ? rgba(sk.lit, .012 + r() * .022) : rgba(sk.sh, .012 + r() * .02); q.lineWidth = (8 + r() * 26) * u; q.beginPath(); q.moveTo(x, y); q.quadraticCurveTo(x + l * .5, y - l * .2, x + l, y - l * .24); q.stroke(); } // 粉彩平涂的笔触
+    for (let i = 0; i < 90; i++) { const x = r() * w, y = r() * h, l = (60 + r() * 260) * u; q.strokeStyle = r() < .6 ? rgba(sk.lit, .012 + r() * .022) : rgba(sk.sh, .012 + r() * .02); q.lineWidth = (8 + r() * 26) * u; q.beginPath(); q.moveTo(x, y); q.quadraticCurveTo(x + l * .5, y - l * .2, x + l, y - l * .24); q.stroke(); } // flat pastel strokes
     glow(w * .2, h * .06, big * .75, sk.lit, sk.dark ? .2 : .32);
   }
-  if (sk.id === 'blue') { // 雾中的山：三层，越远越淡
+  if (sk.id === 'blue') { // hills in mist: three layers, paler with distance
     glow(w * .66, h * .3, big * .5, '#fff3d0', .5); q.fillStyle = 'rgba(255,248,224,.92)'; q.beginPath(); q.arc(w * .66, h * .3, 58 * u, 0, TAU); q.fill();
     for (let L = 0; L < 4; L++) { const y0 = h * (.44 + L * .1), p = new Path2D(), n = 11, f = L * 3.1 + seed; p.moveTo(-20, h + 20); let px = -20, py = y0; p.lineTo(px, py); for (let i = 1; i <= n; i++) { const x = i / n * (w + 40) - 20, y = y0 - (Math.sin(i * 1.7 + f) * .5 + Math.sin(i * .9 + f * 2) * .6) * h * (.09 + L * .008); p.quadraticCurveTo(px + (x - px) * .35, py, (px + x) / 2, (py + y) / 2); px = x; py = y; } p.lineTo(w + 20, py); p.lineTo(w + 20, h + 20); const m = q.createLinearGradient(0, y0 - h * .14, 0, y0 + h * .28), t = mix('#86afbf', '#265f83', L / 3.4); m.addColorStop(0, t); m.addColorStop(1, mix(t, '#cfe0de', .6)); q.fillStyle = m; q.fill(p); }
     q.strokeStyle = 'rgba(255,255,255,.055)'; q.lineWidth = 1; const s = 40 * u; for (let x = w / 2 % s; x < w; x += s) { q.beginPath(); q.moveTo(x, 0); q.lineTo(x, h); q.stroke(); } for (let y = h / 2 % s; y < h; y += s) { q.beginPath(); q.moveTo(0, y); q.lineTo(w, y); q.stroke(); }
@@ -133,8 +135,8 @@ function bakeBg(sk, w, h, res, scene, seed = 1) {
   return c;
 }
 
-/* ---------- 3 粉彩小图 ----------
-   不描边。每块面自带受光到背光的渐变，左上一道亮边，右下一道暗边，最后盖一层粉彩颗粒。 */
+/* ---------- 3 pastel drawings ----------
+   No outlines. Every shape carries a lit-to-shaded gradient, a bright upper-left edge, a dark lower-right edge and a layer of pastel grain. */
 class Pen {
   constructor(c, f, seed) { this.c = c; this.r = rng(seed * 131 + f * 977 + 3); this.k = .42; this.line = skin.line; }
   j() { return (this.r() * 2 - 1) * this.k; }
@@ -144,10 +146,10 @@ class Pen {
     while (i < tk.length) { if (/[MLQCZ]/.test(tk[i])) cmd = tk[i++]; if (cmd === 'M') { p.moveTo(...n()); cmd = 'L'; } else if (cmd === 'L') p.lineTo(...n()); else if (cmd === 'Q') p.quadraticCurveTo(...n(), ...n()); else if (cmd === 'C') p.bezierCurveTo(...n(), ...n(), ...n()); else p.closePath(); }
     p.bb = [x0, y0, x1, y1]; return p;
   }
-  // f 颜色；v 体积感强弱；raw 不染光（灯）；rim 亮边
+  // f colour; v volume; raw not tinted (lamps); rim bright edge
   paint(p, { f, v = 1, a = 1, raw, rim = 1, g2 }) {
     const c = this.c, [x0, y0, x1, y1] = p.bb, w = x1 - x0, h = y1 - y0, b = raw ? f : G(f), sz = Math.min(1, Math.min(w, h) / 26); c.globalAlpha = a;
-    if (!raw) { // 先垫一层石板色，再用粉笔侧锋从受光处往背光处抹开，最后只在受光一侧勾线
+    if (!raw) { // a slate-coloured base, then the side of the chalk dragged from light to shade, outlined only on the lit side
       const [c0, c1] = g2 ? [G(g2[0]), G(g2[1])] : [mix(b, '#fff4dc', .16 * v), b], q = c.createLinearGradient(x0 + w * .1, y0, x0 + w * .1 + Math.max(h * .55, w * .3), y1 + h * .05); const dp = PIG[skin.id].deep, base = mix(dp, b, skin.dark ? .28 : .5); c.fillStyle = base; c.fill(p); q.addColorStop(0, rgba(c0, .98)); q.addColorStop(.4, rgba(mix(c0, c1, .6), .82)); q.addColorStop(1, rgba(c1, v > .3 ? (skin.dark ? .42 : .55) : .7)); c.fillStyle = q; c.fill(p);
       if (sz > .16) { c.save(); c.clip(p); c.lineJoin = 'round'; if (h > 12 && w > 12) { c.lineCap = 'butt'; for (let i = 0, n = Math.min(40, (w + h) / 5); i < n; i++) { const t = i / n, X = x0 - h * .5 + (w + h * .5) * t + this.r() * 4; c.strokeStyle = rgba(this.r() < .5 ? dp : c0, .05 + this.r() * .1); c.lineWidth = 1 + this.r() * 3; c.beginPath(); c.moveTo(X, y1); c.lineTo(X + h * .5, y0); c.stroke(); } } c.restore();
         if (rim) { const e = c.createLinearGradient(x0, y0, x0 + w * .55, y1); e.addColorStop(0, rgba(mix(c0, '#fff6e0', .7), .95)); e.addColorStop(.5, rgba(mix(c0, '#fff6e0', .5), .5)); e.addColorStop(1, rgba(c0, .28)); c.strokeStyle = e; c.lineJoin = 'round'; c.lineWidth = .7 + sz * .9; c.stroke(p); } }
@@ -165,15 +167,15 @@ class Pen {
   dk(s, lw = 1.6, a = .3) { const c = this.c; c.lineCap = c.lineJoin = 'round'; c.strokeStyle = rgba(skin.sh, a); c.lineWidth = lw; c.stroke(this.path(s)); return this; }
   dot(x, y, r, f, raw) { const c = this.c; c.fillStyle = raw ? f : G(f); c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); return this; }
   glow(x, y, r, f = '#ffdf9a', a = .6) { const c = this.c, q = c.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, rgba(f, a)); q.addColorStop(.35, rgba(f, a * .36)); q.addColorStop(1, rgba(f, 0)); c.fillStyle = q; c.fillRect(x - r, y - r, r * 2, r * 2); return this; }
-  // 车窗：天光渐变，里面坐着司机，再盖一道斜斜的反光
+  // car window: sky gradient, driver inside, a slanted reflection on top
   glass(s, who, hx, hy, hr = 11) { const c = this.c, p = this.path(s), [x0, y0, x1, y1] = p.bb; c.save(); c.clip(p); const q = c.createLinearGradient(x0, y0, x0 + 10, y1); q.addColorStop(0, G('#bcd5d3')); q.addColorStop(.5, G('#6f98a3')); q.addColorStop(1, G('#3d5f70')); c.fillStyle = q; c.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4); if (who) head(this, who, hx, hy, hr); c.fillStyle = 'rgba(255,250,236,.26)'; const m = y1 - y0; c.beginPath(); c.moveTo(x0 + m * .75, y0); c.lineTo(x0 + m * 1.15, y0); c.lineTo(x0 + m * .45, y1); c.lineTo(x0 + m * .05, y1); c.fill(); c.strokeStyle = rgba(skin.sh, .35); c.lineWidth = 3; c.stroke(p); c.restore(); return this; }
   arch(x, r) { const c = this.c; c.fillStyle = mix(G('#2c3036'), skin.sh, .5); c.beginPath(); c.arc(x, -r, r + 3.4, Math.PI * .96, TAU + .12); c.lineTo(x + r + 3, -8); c.lineTo(x - r - 3, -8); c.fill(); return this; }
-  // 带侧面和顶面的方体：正面受光、右侧背光
+  // box with side and top faces: front lit, right side in shade
   box(x, w, y0, h, dx, dy, f, top) { this.d(`M${x + w} ${y0}L${x + w + dx} ${y0 - dy}L${x + w + dx} ${y0 - dy - h}L${x + w} ${y0 - h}Z`, { f: mix(f, '#4a4256', .34), v: .5, rim: 0 }); if (top) this.d(`M${x} ${y0 - h}L${x + dx} ${y0 - h - dy}L${x + w + dx} ${y0 - h - dy}L${x + w} ${y0 - h}Z`, { f: top, v: .6 }); return this.d(`M${x} ${y0}L${x} ${y0 - h}L${x + w} ${y0 - h}L${x + w} ${y0}Z`, { f, v: .7 }); }
   win(x, y, w, h, lit) { if (lit) this.glow(x + w / 2, y + h / 2, Math.max(w, h) * 1.7, '#ffcf78', .55); this.b(x, y, w, h, 2.5, lit ? { g2: ['#ffedb8', '#ffc765'], raw: 1, rim: 0, f: '#fff' } : { g2: ['#a9c6c6', '#4d7280'], f: '#fff', rim: 0 }); this.dk(`M${x} ${y + h}L${x} ${y}L${x + w} ${y}`, 1.8, .34).l(`M${x + w / 2} ${y + 1}L${x + w / 2} ${y + h - 1}`, 1.7, '#fbf1dc', .9); return this.l(`M${x - 3} ${y + h + 1.5}L${x + w + 3} ${y + h + 1.5}`, 2.8, '#fbf1dc'); }
   text(t, x, y, size, f) { const c = this.c; try { c.letterSpacing = size * .16 + 'px'; } catch (e) { } c.font = `400 ${size}px "PingFang SC","Hiragino Sans GB",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = f; c.fillText(t, x, y); return this; }
 }
-// 小动物：只有轮廓和两粒眼睛，不画笑脸
+// animals: just a silhouette and two eyes, no drawn smile
 const FUR = { bear: '#a87148', bunny: '#f1e6d6', cat: '#e0984f', dog: '#d4ad7c', frog: '#8fae6c', panda: '#f6f0e2', pig: '#e7aa9f', chick: '#efc460', penguin: '#4a5a70', cow: '#f4ecdc' };
 function head(p, k, x, y, r) {
   const F = FUR[k], q = v => v * r, E = '#2b221f', o = { f: F, v: .7 };
@@ -193,10 +195,10 @@ const CHR = '#e9e2d2', DKK = '#3b4047', HUB = '#ddd5c4';
 function lampF(p, x, y, rx, ry) { p.glow(x, y, 20, '#ffe6a6', .5); p.e(x, y, rx, ry, { g2: ['#fffbe8', '#ffdc8c'], raw: 1, f: '#fff' }); }
 const lampR = (p, x, y, w, h) => p.b(x, y, w, h, 2, { g2: ['#f0705a', '#b83a2c'], f: '#fff' });
 const puffs = (p, L, f, v = .9) => { for (const [x, y, r, k = .92] of L) p.e(x, y, r, r * k, { f, v, rim: .8 }); };
-// 树冠：几团受光的球，再点一些亮叶子
+// tree crown: a few lit balls and some bright leaves
 function crown(p, L, f) { L.forEach(([x, y, r]) => { p.e(x, y, r, r * .94, { f, v: 1.25 }); }); const r = p.r; for (let i = 0; i < 26; i++) { const [x, y, q] = L[i % L.length], a = 2.6 + r() * 2.2, k = q * (.3 + r() * .55); p.c.globalAlpha = .34; p.dot(x + Math.cos(a) * k, y + Math.sin(a) * k, 1 + r() * 2.2, mix(f, '#fff2c0', .5)); p.c.globalAlpha = 1; } }
 
-// 登记表：w/h 画布，x/y 原点（一般在脚底中点）；ns 不投影
+// registry: w/h canvas, x/y origin (usually bottom centre); ns casts no shadow
 const SPR = {
   car: { w: 150, h: 104, x: 74, y: 92, d(p, [c, who = 'bear']) {
     const C = COL[c] || c;
@@ -273,7 +275,7 @@ const SPR = {
   blade: { w: 30, h: 96, x: 15, y: 48, ns: 1, d(p) { p.c.globalAlpha = .8; p.e(0, -22, 5, 22, '#8f5f3c').e(0, 22, 5, 22, '#8f5f3c').e(0, 0, 5.4, 5.4, '#d9a650'); } },
   wheel: { w: 44, h: 44, x: 22, y: 22, ns: 1, d(p, [r]) { r = +r; p.e(0, 0, r, r, { f: '#2d3136', v: .5 }); p.e(0, 0, r * .64, r * .64, { f: HUB, v: .5 }); p.e(0, 0, r * .5, r * .5, { f: '#8b8d8c', v: .4, rim: 0 }); for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; p.l(`M0 0L${Math.cos(a) * r * .54} ${Math.sin(a) * r * .54}`, r * .19, HUB); } p.dot(0, 0, r * .16, '#f6eedd'); } },
   beam: { w: 250, h: 150, x: 6, y: 72, ns: 1, raw: 1, d(p) { const c = p.c; for (let i = 0; i < 14; i++) { const k = i / 13, L = 215 - k * 60, q = c.createRadialGradient(0, 0, 4, 0, 0, L); q.addColorStop(0, 'rgba(255,226,160,.05)'); q.addColorStop(.45, 'rgba(255,224,156,.022)'); q.addColorStop(1, 'rgba(255,224,156,0)'); c.fillStyle = q; c.beginPath(); c.moveTo(0, -3); c.lineTo(L, -8 - k * 44); c.lineTo(L, 14 + k * 54); c.lineTo(0, 4); c.fill(); } } },
-  /* 目的地：原点 = 门口地面。都带一个背光的侧面 */
+  /* destinations: origin = ground at the door. Each has a shaded side face */
   house: { w: 230, h: 190, x: 96, y: 176, d(p, [c, lit]) {
     const C = COL[c], w = '#f3e2c4', L = lit || skin.dark; if (lit) p.glow(0, -50, 110, '#ffcf78', .3); p.d('M50 0L92 -22L92 -92L50 -70Z', { f: mix(w, '#5b4a5e', .36), v: .5, rim: 0 }); p.win(62, -66, 15, 20, L); p.b(26, -154, 15, 34, 1.5, '#b0674a').b(23, -157, 21, 6, 2, '#8e4f3a');
     p.d('M-52 0L-52 -70L0 -120L50 -70L50 0Z', { f: w, v: .8 }); p.d('M-3 -130L38 -152Q42 -152 45 -148L103 -91L59 -65Z', { f: mix(C, '#3a2c40', .2), v: .8 }); for (let i = 1; i < 5; i++) p.dk(`M${-3 + i * 12.4} ${-130 + i * 13}L${41 + i * 12.4} ${-152 + i * 12.6}`, 1.4, .2); p.d('M-62 -64Q-65 -68 -61 -72L-5 -128Q0 -132 5 -128L61 -72Q64 -68 60 -64L56 -62L0 -116L-55 -61Z', C);
@@ -340,7 +342,7 @@ const SPR = {
   sponge: { w: 230, h: 340, x: 112, y: 170, d(p) { p.b(-54, -146, 64, 292, 8, '#d9c39a').b(4, -146, 50, 292, 9, '#a5724a').hi('M16 -128 L16 128', 4, .4).b(-3, -146, 9, 292, 1, '#8c5a38'); } },
   txt: { w: 800, h: 170, x: 400, y: 85, ns: 1, cl: 1, d(p, [t, size, c]) { p.text(t, 0, 0, +size, c || skin.line); } },
   num: { w: 80, h: 80, x: 40, y: 40, ns: 1, raw: 1, d(p, [t]) { p.text(t, 0, 1, 34, skin.line); } },
-  /* 图标：细线 */
+  /* icons: thin lines */
   ic: { w: 90, h: 90, x: 45, y: 45, ns: 1, raw: 1, d(p, [k, inv]) {
     p.k = .15; const c = p.c, C = inv ? '#3b4650' : skin.ui; c.strokeStyle = C; c.fillStyle = C; c.lineWidth = 3; c.lineCap = c.lineJoin = 'round'; const s = t => c.stroke(p.path(t)), rr = (x, y, w, h, r) => { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); c.stroke(); };
     if (k === 'map') for (let i = 0; i < 4; i++) rr(-17 + (i % 2) * 19, -17 + (i / 2 | 0) * 19, 15, 15, 4);
@@ -362,7 +364,7 @@ function bake(key) {
     const c = mk(D.w * res, D.h * res), q = c.getContext('2d'); q.scale(res, res); q.translate(D.x, D.y); D[a[1] === '~' ? 'over' : 'd'](new Pen(q, f, seed), args.length ? args : [undefined]); fr.push(c); if (D.raw) continue;
     q.setTransform(1, 0, 0, 1, f * 17, f * 29); const car = D.wh || D.len || a[0] === 'wheel'; q.globalAlpha = D.cl ? .25 : car ? .38 : .62; q.globalCompositeOperation = 'source-atop'; q.fillStyle = q.createPattern(sideTile(), 'repeat'); q.fillRect(-99, -99, c.width + 200, c.height + 200); q.globalAlpha = D.cl || car ? .05 : .12; q.globalCompositeOperation = 'destination-out'; q.fillStyle = q.createPattern(holesTile, 'repeat'); q.fillRect(-99, -99, c.width + 200, c.height + 200);
   }
-  // 影子：同一轮廓染成这一屏的影子色，越高越淡；缩小再放大就是柔边
+  // Shadow: the same outline in the screen's shadow colour, paler when higher; shrink then enlarge for a soft edge
   let sh = null; if (!D.ns) { const k = .34, c = mk(D.w * res * k, D.h * res * k), q = c.getContext('2d'); q.drawImage(fr[0], 0, 0, c.width, c.height); q.globalCompositeOperation = 'source-in'; const gr = q.createLinearGradient(0, 0, 0, c.height * D.y / D.h); gr.addColorStop(0, rgba(skin.sh, skin.sa * .12)); gr.addColorStop(1, rgba(skin.sh, skin.sa)); q.fillStyle = gr; q.fillRect(0, 0, c.width, c.height); sh = c; }
   const o = { fr, sh, w: D.w, h: D.h, x: D.x, y: D.y }; skin.cache.set(key, o); return o;
 }
@@ -372,20 +374,20 @@ function put(key, x, y, sc = 1, rot = 0, flipX = 1, flipY = 1, al = 1, ph = 0) {
   g.save(); g.translate(x, y); if (rot) g.rotate(rot); g.scale(sc * flipX, sc * flipY); if (al < 1) g.globalAlpha *= al;
   g.drawImage(o.fr[(boil + ph) % o.fr.length], -o.x, -o.y, o.w, o.h); g.restore();
 }
-// 地面上的投影：把站着的轮廓放倒到右下方；lift 是离地高度
+// Cast shadow: lay the standing outline down to the lower right; lift is height above ground
 function shade(key, x, y, sc = 1, rot = 0, flipX = 1, lift = 0, al = 1) {
   if (sc <= .01) return; const o = skin.cache.get(key) || bake(key); if (!o.sh) return;
   g.save(); g.translate(x + lift * SHX, y + lift * SHY); g.transform(1, 0, -SHX, -SHY, 0, 0); if (rot) g.rotate(rot); g.scale(sc * flipX, sc); if (al < 1) g.globalAlpha *= al; g.drawImage(o.sh, -o.x, -o.y, o.w, o.h); g.restore();
 }
 function dropSprites(keep) { for (const k in SKINS) if (k !== keep) { SKINS[k].cache.forEach(o => { o.fr.forEach(c => { c.width = c.height = 0; }); if (o.sh) o.sh.width = 0; }); SKINS[k].cache.clear(); } }
 
-/* ---------- 4 声音 ---------- */
+/* ---------- 4 sound ---------- */
 const Snd = {
   on: false,
   init() {
     const c = Kit.ctx; if (this.on || !c || c.state !== 'running') return; this.on = true;
     const len = c.sampleRate * 2, b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (.55 + .45 * Math.sin(i / c.sampleRate * TAU * 23)); // 带颗粒的沙沙声
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (.55 + .45 * Math.sin(i / c.sampleRate * TAU * 23)); // grainy rustle
     const n = c.createBufferSource(); n.buffer = b; n.loop = true;
     this.cf = c.createBiquadFilter(); this.cf.type = 'bandpass'; this.cf.Q.value = .9; this.cf.frequency.value = 2400; this.cg = c.createGain(); this.cg.gain.value = 0;
     n.connect(this.cf).connect(this.cg).connect(Kit.out); n.start();
@@ -394,30 +396,15 @@ const Snd = {
     this.next = c.currentTime + .2; this.step = 0;
   },
   chalk(sp) { if (!this.on) return; const t = Kit.ctx.currentTime; this.cg.gain.setTargetAtTime(clamp(sp / 5200, 0, .2), t, .035); if (sp > 1) this.cf.frequency.setTargetAtTime(1500 + Math.min(2600, sp * 1.7), t, .05); },
-  engine(sp, kind) { if (!this.on) return; const t = Kit.ctx.currentTime, b = kind === 'air' ? 96 : kind === 'rail' ? 44 : 58; this.eg.gain.setTargetAtTime(clamp(sp / 6000, 0, .085), t, .1); this.o.frequency.setTargetAtTime(b + sp * .09, t, .08); this.o2.frequency.setTargetAtTime((b + sp * .09) * 1.51, t, .08); },
-  // 轻轻的八音盒：四个和弦来回走，旋律用五声音阶随机漫步
-  music() {
-    if (!this.on || document.hidden) return; const c = Kit.ctx; if (c.state !== 'running') return;
-    const M = { board: [0, .3], kraft: [5, .27], blue: [2, .28], sky: [-3, .38], snow: [7, .34], scratch: [-5, .29] }[skin.id], root = 261.6 * 2 ** (M[0] / 12), P = [0, 2, 4, 7, 9, 12, 14, 16];
-    if (this.next < c.currentTime) this.next = c.currentTime + .1;
-    while (this.next < c.currentTime + .5) {
-      const i = this.step++, bar = (i >> 3) & 3, ch = [[0, 7, 16], [-3, 4, 12], [5, 12, 21], [-5, 2, 14]][bar], k = i & 7;
-      if (k === 0) this.note(root * 2 ** ((ch[0] - 12) / 12), 1.6, .05, 'sine');
-      if (k === 4) this.note(root * 2 ** ((ch[1] - 12) / 12), 1.1, .032, 'sine');
-      if (k % 2 === 0 || Math.random() < .25) { this.m = clamp((this.m ?? 3) + (Math.random() * 5 | 0) - 2, 0, 7); if (Math.random() < .78) this.note(root * 2 ** (P[this.m] / 12 + 1 - (skin.id === 'sky' ? 0 : 0)), .7, .021, 'triangle'); }
-      this.next += M[1];
-    }
-  },
-  note(f, d, v, type) { const c = Kit.ctx, s = this.next, o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.value = f; a.gain.setValueAtTime(.0001, s); a.gain.linearRampToValueAtTime(v, s + .015); a.gain.exponentialRampToValueAtTime(.0001, s + d); o.connect(a).connect(Kit.out); o.start(s); o.stop(s + d + .05); },
+  engine(sp, kind) { if (!this.on) return; const t = Kit.ctx.currentTime, b = kind === 'air' ? 96 : kind === 'rail' ? 44 : 58; this.eg.gain.setTargetAtTime(clamp(sp / 8000, 0, .055), t, .1); this.o.frequency.setTargetAtTime(b + sp * .09, t, .08); this.o2.frequency.setTargetAtTime((b + sp * .09) * 1.51, t, .08); },
 };
-setInterval(() => Snd.music(), 150);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { Snd.chalk(0); Snd.engine(0); } });
 const tn = (freq, to, d, v, type, t) => Kit.tone({ freq, to, d, v, type, t });
 const CRY = {
-  cow: () => { tn(150, 118, .8, .1, 'sawtooth'); tn(152, 120, .8, .16, 'triangle'); }, duck: () => { for (let i = 0; i < 2; i++) tn(420, 300, .12, .08, 'sawtooth', i * .2); }, cat: () => { tn(520, 860, .18, .11, 'triangle'); tn(860, 480, .32, .11, 'triangle', .18); },
-  bird: () => { for (let i = 0; i < 4; i++) tn(1900 + i * 160, 2600, .07, .09, 'sine', i * .1); }, owl: () => { tn(380, 340, .22, .16); tn(360, 300, .5, .16, 'sine', .3); }, penguin: () => { tn(300, 520, .14, .1, 'square'); tn(480, 260, .2, .07, 'square', .15); }, snowman: () => { [523, 659, 784].forEach((f, i) => tn(f, f, .3, .12, 'sine', i * .12)); },
-  frog: () => { for (let i = 0; i < 2; i++) tn(180, 260, .13, .1, 'square', i * .22); }, tree: () => { Kit.noise({ d: .3, v: .12, freq: 3200 }); Kit.sfx.pop(); }, moon: () => { [988, 784, 659].forEach((f, i) => tn(f, f, .5, .08, 'sine', i * .18)); }, sun: () => { [523, 659, 784, 1047].forEach((f, i) => tn(f, f, .3, .12, 'triangle', i * .07)); },
-  cloud: () => { tn(500, 760, .25, .12); }, rocket: () => { Kit.noise({ d: 1.1, v: .2, freq: 300, to: 1800 }); tn(200, 900, 1, .08, 'triangle'); }, boat: () => { tn(196, 196, .5, .12, 'triangle'); tn(247, 247, .5, .1, 'triangle'); }, balloon: () => { tn(700, 1200, .2, .12); Kit.noise({ d: .4, v: .07, freq: 900 }); }, dog: () => { tn(340, 200, .12, .14, 'sawtooth'); tn(360, 210, .14, .14, 'sawtooth', .2); }, storm: () => { Kit.noise({ d: .8, v: .25, freq: 160, to: 70, type: 'lowpass' }); },
+  ...Object.fromEntries(['cow', 'duck', 'cat', 'bird', 'owl', 'penguin', 'frog', 'dog'].map(k => [k, () => Kit.cry(k)])),
+  snowman: () => { [523, 659, 784].forEach((f, i) => tn(f, f, .3, .12, 'sine', i * .12)); },
+  tree: () => { Kit.noise({ d: .3, v: .12, freq: 3200 }); Kit.sfx.pop(); }, moon: () => { [988, 784, 659].forEach((f, i) => tn(f, f, .5, .08, 'sine', i * .18)); }, sun: () => { [523, 659, 784, 1047].forEach((f, i) => tn(f, f, .3, .12, 'triangle', i * .07)); },
+  cloud: () => { tn(500, 760, .25, .12); }, rocket: () => { Kit.noise({ d: 1.1, v: .2, freq: 300, to: 1800 }); tn(200, 900, 1, .08, 'triangle'); }, boat: () => { tn(196, 196, .5, .12, 'triangle'); tn(247, 247, .5, .1, 'triangle'); }, balloon: () => { tn(700, 1200, .2, .12); Kit.noise({ d: .4, v: .07, freq: 900 }); }, storm: () => { Kit.noise({ d: .8, v: .25, freq: 160, to: 70, type: 'lowpass' }); },
 };
 function honk(k) {
   if (k === 'loco') { for (const f of [587, 740, 880]) tn(f, f * .98, .5, .06, 'triangle'); Kit.noise({ d: .5, v: .06, freq: 1800 }); }
@@ -430,13 +417,13 @@ function honk(k) {
 let lastSay = '';
 function say(t) { if (!t) return; if (Array.isArray(t)) t = pickOne(t.filter(x => x !== lastSay)) || t[0]; lastSay = t; Kit.say(t); }
 
-/* ---------- 5 线条与路 ---------- */
-// Route：一条画出来的路。kind: road / rail / air / chalk
+/* ---------- 5 strokes and roads ---------- */
+// Route: one drawn path. kind: road / rail / air / chalk
 class Route {
   constructor(kind, color) { this.kind = kind; this.color = color; this.p = []; this.c = []; this.len = 0; this.done = false; this.dirty = true; this.dx = 1; this.dy = 0; this.hu = 0; this.wd = kind === 'rail' ? 46 : 50; }
   add(x, y) { const n = this.p.length; if (n) this.len += hyp(x - this.p[n - 1].x, y - this.p[n - 1].y); this.p.push({ x, y, t: T, w: scene.wet ? scene.wet(x, y) : false }); this.c.push(this.len); this.dirty = true; }
   get end() { return this.p[this.p.length - 1]; }
-  // 笔尖追手指：方向做平滑，线自然圆润但保留歪扭
+  // the tip chases the finger: smoothing the direction keeps lines round but still wobbly
   penTo(x, y, tight) {
     let e = this.end, n = 0; const st = 9, max = hyp(x - e.x, y - e.y) / st * 1.8 + 3;
     while (n++ < max && this.p.length < 2200) {
@@ -450,7 +437,7 @@ class Route {
   at(s, o) {
     const p = this.p, n = p.length; if (n < 2) { o.x = p[0].x + s; o.y = p[0].y; return o; }
     const i = clamp(this.idx(s), 1, n - 1), a = p[i - 1], b = p[i], l = (this.c[i] - this.c[i - 1]) || 1, t = (s - this.c[i - 1]) / l;
-    o.x = a.x + (b.x - a.x) * t; o.y = a.y + (b.y - a.y) * t; return o; // s 超出两头时沿直线外推
+    o.x = a.x + (b.x - a.x) * t; o.y = a.y + (b.y - a.y) * t; return o; // s beyond either end extrapolates in a straight line
   }
   build() {
     this.dirty = false; const p = this.p, n = p.length; let y = n; while (y > 1 && T - p[y - 1].t < .3) y--; this.young = y; if (y < n) this.dirty = true;
@@ -470,7 +457,7 @@ class Route {
       was = false; for (let i = 0; i < y; i++) { const q = p[i]; if (q.w) { const u = p[Math.max(0, i - 1)], v = p[Math.min(n - 1, i + 1)], l = hyp(v.x - u.x, v.y - u.y) || 1, w = this.wd / 2 + 7, X = q.x + (v.y - u.y) / l * w + jx(i), Y = q.y - (v.x - u.x) / l * w + jy(i); rl[was ? 'lineTo' : 'moveTo'](X, Y); if (i % 5 === 0) { rl.moveTo(X, Y + 5); rl.lineTo(X, Y - 11); rl.moveTo(X, Y); } } was = q.w; }
       this.P.push(m); this.X.push({ a, b, pl, rl });
     }
-    // 过水的一段单独一条路径，画木桥面
+    // stretches over water get their own path for the wooden deck
     const bp = new Path2D(); let on = false; this.hasW = false; for (let i = 0; i < y; i++) { if (p[i].w) { this.hasW = true; bp[on ? 'lineTo' : 'moveTo'](p[i].x, p[i].y); on = true; } else on = false; } this.bp = bp;
   }
 }
@@ -480,7 +467,7 @@ function drawRoutes(L) {
   for (const r of L) if (r.dirty) r.build();
   const edge = r => r.color ? chalk(r.color) : sk.edge, young = (r, style, w0, w1, al = 1) => { g.strokeStyle = style; g.globalAlpha = al; const p = r.p; for (let i = Math.max(1, r.young); i < p.length; i++) { const k = back((T - p[i].t) / .3); g.lineWidth = lerp(w0, w1, k); g.beginPath(); g.moveTo(p[i - 1].x, p[i - 1].y); g.lineTo(p[i].x, p[i].y); g.stroke(); } };
   const road = r => r.kind === 'road', rail = r => r.kind === 'rail';
-  // 影子和粉尘晕
+  // shadow and dust halo
   g.save(); g.translate(5, 6); for (const r of L) if (road(r)) { st(r.P[f], sk.sh, r.wd + 12, sk.sa * .22); st(r.P[f], sk.sh, r.wd + 4, sk.sa * .5); if (r.hasW) { g.save(); g.translate(16, 17); st(r.bp, sk.sh, r.wd + 4, sk.sa * .6); g.restore(); } } else if (rail(r) && r.hasW) { g.save(); g.translate(14, 15); st(r.bp, sk.sh, r.wd + 2, sk.sa * .6); g.restore(); } g.restore();
   for (const r of L) if (road(r)) { const lit = r.done ? 1 : .35; if (sk.dark) { for (let i = 0; i < 12; i++) st(r.P[f], '#f7ca80', r.wd + 80 - i * 6, (.008 + i * .0016) * lit); } st(r.P[f], ink(edge(r)), r.wd + 20, .13); if (r.win) for (let i = 0; i < 9; i++) st(r.P[f], '#ffd98a', r.wd + 52 - i * 5, .045 + Math.sin(T * 5) * .012); }
   for (const r of L) if (road(r)) { st(r.P[f], edge(r), r.wd + 5); st(r.P[f], ink(mix(edge(r), sk.lit, .5)), r.wd + 5, .5); young(r, edge(r), 6, r.wd + 5); }
@@ -493,17 +480,17 @@ function drawRoutes(L) {
   for (const r of L) if (r.hasW && r.kind !== 'air') { g.save(); g.translate(2, 3); st(r.X[f].rl, sk.sh, 3.4, .4); g.restore(); st(r.X[f].rl, mix(sk.deck, '#fff3dc', .62), 3.4); }
   g.restore();
 }
-// 河与湖：浅色岸线、左上岸投进水里的影子、中间更深
+// rivers and lakes: pale shoreline, bank shadow in the water, darker middle
 function paintWater(q, water, sk) {
   for (const w of water) { const p = new Path2D(); w.p.forEach((a, i) => { if (!i) p.moveTo(...a); else if (i < w.p.length - 1) p.quadraticCurveTo(a[0], a[1], (a[0] + w.p[i + 1][0]) / 2, (a[1] + w.p[i + 1][1]) / 2); else p.lineTo(...a); });
     const s = (c, lw, a = 1) => { q.globalAlpha = a; q.strokeStyle = c; q.lineWidth = lw; q.stroke(p); }; s(sk.sh, w.w + 34, .06); s(sk.bank, w.w + 16); s(mix(sk.water[1], sk.sh, .35), w.w); q.save(); q.translate(6, 7); s(sk.water[1], w.w - 13); q.restore(); for (let i = 1; i < 15; i++) { q.save(); q.translate(5 * (1 - i / 15), 6 * (1 - i / 15)); s(mix(sk.water[1], mix(sk.water[0], sk.lit, .12), i / 14), Math.max(3, (w.w - 16) * (1 - i / 15.5))); q.restore(); } q.globalAlpha = 1; }
 }
 
-/* 车辆：沿 Route 开。侧面的小车站在路上：往左开会翻个面，坡度只表现一半，看着更稳 */
+/* Vehicles follow a Route. Side-view cars flip when heading left and show only half the slope, which looks steadier */
 const VK = { car: 'road', police: 'road', bus: 'road', fire: 'road', truck: 'road', race: 'road', loco: 'rail', bullet: 'rail', plane: 'air', prop: 'air' };
 class Veh {
   constructor(key, o = {}) { Object.assign(this, { key, k: key.split(':')[0], s: 0, v: 0, x: 0, y: 0, a: 0, f: 1, ft: 1, hop: 0, hv: 0, sq: 0, wa: 0, sc: 1, cars: [], base: 250, wait: 0, puff: 0, ph: Math.random() * 9 | 0 }, o); this.kind = VK[this.k]; this.D = SPR[this.k]; if (this.kind === 'air') this.base = 300; }
-  pose(o, x1, y1, x2, y2, dt) { // 由前后轮位置得到姿态
+  pose(o, x1, y1, x2, y2, dt) { // pose from the front and rear wheel positions
     o.x = (x1 + x2) / 2; o.y = (y1 + y2) / 2; o.a = Math.atan2(y1 - y2, x1 - x2); const c = Math.cos(o.a); if (c < -.12) o.ft = -1; else if (c > .12) o.ft = 1; o.f += (o.ft - o.f) * Math.min(1, dt * 14);
   }
   jump(h = 330) { if (this.hop <= 0) this.hv = h; }
@@ -521,7 +508,7 @@ function shadeVeh(v) { if (v.full) return; for (const c of v.cars) shadeUnit(c.k
 function drawUnit(key, D, o, v) {
   const air = v.kind === 'air', sq = v.sq, bob = air ? Math.sin(T * 2.4 + v.ph) * 4 : Math.abs(v.v) > 20 ? Math.abs(Math.sin(v.wa * .9 + v.ph)) * 1.1 : Math.sin(T * 8 + v.ph) * .35, lean = air ? 0 : clamp(-(v.ac || 0) / 1500, -1, 1) * .055, y0 = v.full ? 1 : 5;
   g.save(); g.translate(o.x, o.y - v.hop * (v.kind === 'rail' ? .5 : 1)); g.rotate(tilt(o, v)); g.translate(0, y0); g.scale(v.sc * (o.f || .02) * (1 + sq * .5), v.sc * (1 - sq));
-  if (!air) { g.fillStyle = rgba(skin.sh, .34); g.beginPath(); g.ellipse(3, 1, D.len * .47, 5, 0, 0, TAU); g.fill(); } // 接触阴影
+  if (!air) { g.fillStyle = rgba(skin.sh, .34); g.beginPath(); g.ellipse(3, 1, D.len * .47, 5, 0, 0, TAU); g.fill(); } // contact shadow
   if (skin.dark && !air && !v.full && v === o) { g.globalCompositeOperation = 'lighter'; put('beam', D.len * .5 - 3, -30); g.globalCompositeOperation = 'source-over'; }
   put(key, 0, -bob, 1, lean, 1, 1, 1, v.ph);
   if (D.wh) for (const [x, r] of D.wh) put(WH[r], x, -r, 1, v.wa * (o.f < 0 ? -1 : 1) * (v.dir === -1 ? 1 : 1));
@@ -530,7 +517,7 @@ function drawUnit(key, D, o, v) {
   g.restore();
 }
 function drawVeh(v) { for (let i = v.cars.length - 1; i >= 0; i--) drawUnit(v.cars[i].key, v.cars[i].D, v.cars[i], v); drawUnit(v.key, v.D, v, v); }
-function vehFx(v, dt) { // 冒烟、扬尘、尾迹
+function vehFx(v, dt) { // smoke, dust, trails
   v.puff -= dt * (.4 + Math.abs(v.v) / 220); if (v.puff > 0 || Math.abs(v.v) < 25) return;
   const c = Math.cos(v.a), s = Math.sin(v.a), D = v.D.len * v.sc;
   if (v.k === 'loco') { v.puff = .34; const t = tilt(v, v), F = v.f < 0 ? -1 : 1, u = 36 * F * v.sc, h = 112 * v.sc; puff(v.x + Math.cos(t) * u + Math.sin(t) * h, v.y + Math.sin(t) * u - Math.cos(t) * h - v.hop, rnd(-10, 10), -40, 1.5, .42); if (Snd.on) Kit.noise({ d: .09, v: .035, freq: 700 }); }
@@ -538,7 +525,7 @@ function vehFx(v, dt) { // 冒烟、扬尘、尾迹
   else { v.puff = .12; dust(v.x - c * D * .5, v.y - s * D * .5, 2, skin.dark ? '#f3e9d2' : skin.id === 'snow' ? '#ffffff' : '#fbeccb', 26); }
 }
 
-/* ---------- 6 粒子：粉尘、烟、星光（对象池） ---------- */
+/* ---------- 6 particles: dust, smoke, sparkles (pooled) ---------- */
 const PN = 460, parts = []; for (let i = 0; i < PN; i++) parts.push({ l: 0, m: 1, x: 0, y: 0, vx: 0, vy: 0, g: 0, s: 1, c: '#fff', k: 0 }); let pi = 0;
 function part(x, y, vx, vy, l, s, c, gr = 0, k = 0) { const p = parts[pi = (pi + 1) % PN]; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.l = p.m = l; p.s = s; p.c = c; p.g = gr; p.k = k; }
 function dust(x, y, n, c, sp = 40) { for (let i = 0; i < n; i++) part(x + rnd(-9, 9), y + rnd(-9, 9), rnd(-sp, sp), rnd(-sp, sp * .6), rnd(.4, 1.1), rnd(1, 3.4), c, 150); }
@@ -555,8 +542,8 @@ function drawParts(dt) {
   g.globalAlpha = 1;
 }
 
-/* ---------- 7 关卡数据 ---------- */
-// 写字：100x100 方格里的笔顺（正确笔画顺序）
+/* ---------- 7 level data ---------- */
+// writing: strokes in a 100x100 box, in the correct order
 const GLYPH = {
   1: ['M50 6L50 94'], 2: ['M22 28C24 0 78 0 78 30C78 52 40 70 20 94L82 94'], 3: ['M24 16C44 -4 78 6 74 28C72 44 56 48 44 48C64 48 82 56 80 74C76 100 34 102 20 80'],
   4: ['M56 6L16 64L88 64', 'M64 38L64 96'], 5: ['M34 8L28 46C48 34 82 42 80 68C78 100 34 102 20 82', 'M34 8L78 8'], 6: ['M66 6C40 20 22 46 22 68C22 102 78 102 78 68C78 40 34 42 24 64'],
@@ -612,7 +599,7 @@ const CH = [
 const LV = []; CH.forEach((c, ci) => c.L.forEach((l, i) => { l.ch = ci; l.i = i; l.n = LV.length; l.mode = l.mode || c.mode || 'road'; LV.push(l); }));
 let done = new Set(Kit.store.get('doodle.done') || []), lastLv = Kit.store.get('doodle.last') || 0;
 
-function svgPts(str, fx) { // 把笔画路径变成等距点
+function svgPts(str, fx) { // turn stroke paths into evenly spaced points
   const tk = str.match(/[MLC]|-?[\d.]+/g), out = []; let i = 0, cmd, x = 0, y = 0; const n = () => +tk[i++];
   while (i < tk.length) { if (/[MLC]/.test(tk[i])) cmd = tk[i++]; if (cmd === 'M') { x = n(); y = n(); out.push([x, y]); } else if (cmd === 'L') { const a = n(), b = n(); for (let k = 1; k <= 24; k++) out.push([lerp(x, a, k / 24), lerp(y, b, k / 24)]); x = a; y = b; } else { const a = n(), b = n(), c = n(), d = n(), e = n(), f = n(); for (let k = 1; k <= 30; k++) { const t = k / 30, u = 1 - t; out.push([u * u * u * x + 3 * u * u * t * a + 3 * u * t * t * c + t * t * t * e, u * u * u * y + 3 * u * u * t * b + 3 * u * t * t * d + t * t * t * f]); } x = e; y = f; } }
   return even(out.map(fx), 10);
@@ -621,7 +608,7 @@ function even(P, st) { const o = [P[0].slice()]; let [x, y] = P[0], acc = 0; for
 function spline(P) { const o = []; for (let i = 0; i < P.length - 1; i++) { const a = P[i - 1] || P[i], b = P[i], c = P[i + 1], d = P[i + 2] || c; for (let k = 0; k < 20; k++) { const t = k / 20, t2 = t * t, t3 = t2 * t, f = q => .5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3); o.push([f(0), f(1)]); } } o.push(P[P.length - 1]); return even(o, 10); }
 function segDist(x, y, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1); return hyp(x - a[0] - dx * t, y - a[1] - dy * t); }
 
-/* ---------- 彩蛋：背景里能点的东西 ---------- */
+/* ---------- surprises: tappable things in the background ---------- */
 class Prop {
   constructor(key, x, y, sc = 1) { this.key = key; this.k = key.split(':')[0]; this.x = x; this.y = y; this.sc = sc; this.t = 9; this.ph = (x * 7 + y) % 3 | 0; this.fx = 0; this.fy = 0; this.fly = 0; const D = SPR[this.k]; this.cy = D ? (D.h / 2 - D.y) * sc : 0; this.hr = D ? clamp(Math.min(D.w, D.h) * .46 * sc, 48, 78) : 0; }
   shadow(age) { if (this.fly && this.k !== 'bird') return; const k = this.k; if (k === 'cloud' || k === 'moon' || k === 'sun' || k === 'bird' || skin.id === 'sky') return; shade(this.key, this.x + this.fx, this.y, this.sc * back(this.pop ? (T - this.pop) * 2.5 : age * 2.6), 0, 1, k === 'balloon' ? 90 : -this.fy); }
@@ -640,7 +627,7 @@ class Prop {
   }
 }
 
-/* ---------- 8 关卡场景 ---------- */
+/* ---------- 8 level scene ---------- */
 let scene = {}, bgc = null, btns = [], trans = null;
 class Level {
   constructor(n) { this.n = n; this.d = LV[n]; this.mode = this.d.mode; this.skin = CH[this.d.ch].skin; this.fails = 0; this.redo(); }
@@ -650,7 +637,7 @@ class Level {
     this.stars = Array.isArray(d.stars) ? d.stars.map(([x, y]) => ({ x, y, got: 0 })) : []; this.via = (d.via || []).map(([key, x, y]) => ({ key, k: key.split(':')[0], x, y, seen: 0, got: 0 }));
     this.water = d.water || []; this.V = []; this.routes = [];
     this.wet = this.water.length ? (x, y) => { for (const w of this.water) for (let i = 1; i < w.p.length; i++) if (segDist(x, y, w.p[i - 1], w.p[i]) < w.w / 2 + 6) return true; return false; } : null;
-    const pre = scene; scene = this; // Route.add 要问“这里有没有水”
+    const pre = scene; scene = this; // Route.add needs to ask whether there is water here
     if (this.mode === 'road') for (const q of d.v) {
       const v = new Veh(q.key, { sc: q.sc || 1 }), multi = d.v.length > 1, r = new Route(v.kind, multi ? this.vcol(q) : null), lead = v.kind === 'rail' ? 620 : v.D.len * .62 * v.sc;
       for (let s = -lead; s <= v.D.len * .5; s += 10) r.add(q.x + s, q.y); r.p.forEach(p => p.t = -9); v.r = r; v.s = lead; r.lead = r.p.length; v.cars = (q.cars || []).map(k => this.unit(k)); v.goal = { key: q.goal[0], x: q.goal[1], y: q.goal[2], t: 9 }; v.home = q; this.V.push(v); this.routes.push(r); follow(v, 1);
@@ -664,11 +651,11 @@ class Level {
   layout() {
     const b = Math.max(40, 40 * Math.min(1.15, S)); btns = [new Btn('map', b + 16, vh - b - 16, b, () => go(new Chap(this.d.ch))), new Btn('wipe', vw - b - 16, vh - b - 16, b, () => { wipe(); this.redo(); })];
     if (this.won) this.winBtns();
-    // 竖屏时上下多出来的地方，也放点能玩的
+    // put something playable in the extra space above and below in portrait
     this.extra = []; const m = oy / S; if (m > 130) { const t = { board: ['moon', 'owl', 'cloud', 'rocket', 'bush', 'cow', 'flower:pink'], kraft: ['cloud', 'bird:red', 'balloon:red', 'cow', 'bush', 'tree', 'flower:pink'], blue: ['cloud', 'bird:yellow', 'balloon:yellow', 'rocket'], sky: ['cloud', 'moon', 'balloon:red', 'cloud', 'balloon:yellow', 'cloud'], snow: ['cloud', 'bird:blue', 'cloud', 'penguin', 'snowman', 'pine:1', 'penguin'], scratch: ['moon', 'cloud', 'rocket', 'cat', 'owl', 'flower:yellow'] }[this.skin].filter(k => k !== 'moon' || !this.props.some(p => p.k === 'moon')); const h = this.mode === 'hill'; t.forEach((k, i) => { const top = i < 3; if (h && !top) return; this.extra.push(new Prop(k, top ? 250 + i * 340 : 250 + (i - 3) * (700 / Math.max(1, t.length - 4)), top ? -m * .42 + (i % 2) * 50 : H + m * .52 + (i % 2) * 30, 1.15)); }); }
   }
   winBtns() { const b = Math.max(56, 64 * S), y = vh - b - Math.max(28, vh * .07); btns = btns.slice(0, 2); btns.push(new Btn('next', vw / 2, y, b, () => nextLevel(this.n), 1), new Btn('again', vw / 2 - b * 2.1, y + b * .2, b * .7, () => { wipe(); this.redo(); this.layout(); })); if (this.mode === 'write' && vw > vh) { btns[2].x = sx(1035); btns[2].y = btns[3].y = sy(560); btns[3].x = sx(145); } }
-  // 小画片用：把这一关直接摆成画好了的样子
+  // for thumbnails: lay the level out as already drawn
   solve() {
     if (this.mode === 'road') { for (const q of this.via) if (q.k !== 'ring' && q.k !== 'isle' && q.k !== 'gas') q.seen = q.got = 0; for (let i = 0; i < 9 && this.V.some(v => !v.r.done); i++) { const v = this.V.find(v => !v.r.done); for (const [x, y] of this.guide()) this.extend(v, x, y); } for (const v of this.V) { v.goal.ask = 0; v.s = v.r.len * .5; for (const c of v.cars) c.j = 1; follow(v, 1); } }
     else if (this.mode === 'hill') { const r = new Route('road'); r.wd = 26; r.plain = 1; spline(this.d.hint || [this.d.l, this.d.r]).forEach(a => r.add(...a)); this.routes.push(r); r.done = true; const v = this.V[0]; v.r = r; v.s = r.len * .3; this.poseOn(v); }
@@ -678,19 +665,19 @@ class Level {
   }
   paintBg(q, r) {
     const sk = skin; q.lineCap = q.lineJoin = 'round'; paintWater(q, this.water, sk);
-    if (this.mode === 'hill') for (const [a, y, b, bot] of this.grounds) { // 山崖：上沿受光，往下融进雾里
+    if (this.mode === 'hill') for (const [a, y, b, bot] of this.grounds) { // cliffs: lit top edge, melting into the mist below
       const p = new Path2D(), yb = bot ? y + 58 : 1900, L = b < 600; p.moveTo(a, y); p.lineTo(b, y); if (bot) { p.quadraticCurveTo(b - 6, yb - 10, (a + b) / 2 + 10, yb); p.quadraticCurveTo(a + 8, yb - 12, a, y); } else if (L) { p.quadraticCurveTo(b - 4, y + 60, b - 26, y + 90); p.lineTo(b - 14, y + 150); p.quadraticCurveTo(b - 40, y + 250, b - 30, y + 330); p.lineTo(b - 60, yb); p.lineTo(a, yb); } else { p.lineTo(b, yb); p.lineTo(a + 60, yb); p.lineTo(a + 34, y + 320); p.quadraticCurveTo(a + 44, y + 220, a + 18, y + 140); p.lineTo(a + 28, y + 80); p.quadraticCurveTo(a + 4, y + 50, a, y); } p.closePath();
       const m = q.createLinearGradient(0, y, 0, bot ? yb : y + 460); m.addColorStop(0, '#2a7284'); m.addColorStop(.35, '#1f5b74'); m.addColorStop(1, bot ? '#184b66' : '#5c9ea7'); q.fillStyle = m; q.fill(p); q.save(); q.clip(p); for (let i = 1; i < 9; i++) { q.strokeStyle = i % 2 ? 'rgba(255,243,214,.07)' : 'rgba(12,51,80,.16)'; q.lineWidth = 8 + i * 3; q.beginPath(); for (let x = a - 40, k = 0; x < b + 80; x += 60, k++) q[k ? 'lineTo' : 'moveTo'](x, y + 14 + i * 34 + Math.sin(x * .013 + i * 2) * 9); q.stroke(); } if (!bot) { const s = q.createLinearGradient(L ? b - 90 : a, 0, L ? b : a + 90, 0); s.addColorStop(0, L ? 'rgba(12,51,80,0)' : 'rgba(255,243,214,.3)'); s.addColorStop(1, L ? 'rgba(12,51,80,.34)' : 'rgba(255,243,214,0)'); q.fillStyle = s; q.fillRect(Math.max(a, L ? b - 90 : a), y, 90, 900); } q.restore();
       const r2 = rng(y | 0); q.strokeStyle = '#3f8f8c'; q.lineWidth = 2.6; for (let x = Math.max(a, -400) + 8; x < Math.min(b, 1700) - 6; x += 9 + r2() * 22) { const h = 6 + r2() * 11; q.beginPath(); q.moveTo(x, y); q.quadraticCurveTo(x + 1, y - h * .6, x + (r2() - .4) * 9, y - h); q.stroke(); } q.strokeStyle = sk.road2; q.lineWidth = 9; q.beginPath(); q.moveTo(Math.max(a, -900), y + 3.5); q.lineTo(b, y + 3.5); q.stroke(); q.strokeStyle = sk.road; q.lineWidth = 6; q.beginPath(); q.moveTo(Math.max(a, -900), y + 2.5); q.lineTo(b, y + 2.5); q.stroke();
     }
-    // 四边三三两两的树丛：同一片色调，只给画面做框
+    // scattered bushes round the edges: one tone, just a frame
     if (sk.id === 'sky' || this.mode === 'maze') return; const pre = g; g = q; const key = sk.id === 'snow' ? 'pine:1' : null, hill = this.mode === 'hill'; const near = [...this.props, ...this.via, ...this.stars, ...this.V.map(v => v.goal).filter(Boolean), ...(this.d.v || []).filter(v => v.x)];
     const T0 = []; const x0 = -ox / S, y0 = -oy / S, x1 = x0 + vw / S, y1 = y0 + vh / S; if (hill) { for (const [x, y, s] of [[this.d.l[0] - 250, this.d.l[1], .62], [this.d.l[0] - 205, this.d.l[1], .42], [this.d.r[0] + 285, this.d.r[1], .6], [this.d.r[0] + 325, this.d.r[1], .42]]) T0.push([x, y + 3, s, 'pine']); }
     else for (let i = 0; i < 14; i++) { const e = i % 4, cx = e < 2 ? x0 + r() * (x1 - x0) : e === 2 ? x0 + 14 + r() * 50 : x1 - 14 - r() * 50, cy = e === 0 ? y0 + 34 + r() * 56 : e === 1 ? y1 - 6 - r() * 40 : y0 + r() * (y1 - y0); for (let k = 0; k < 2 + r() * 3; k++) { const x = cx + (r() - .5) * 110, y = cy + (r() - .5) * 46; if (y > y1 - 150 / S && (x < x0 + 150 / S || x > x1 - 150 / S)) continue; if (this.wet && [-60, 0, 60].some(d => this.wet(x + d, y)) || near.some(o => hyp(o.x - x, o.y - y) < 150) || this.mode === 'write' && x > 230 && x < 950) continue; T0.push([x, y, .3 + r() * .24, key || (r() < .3 ? 'pine' : 'tree')]); } }
     T0.sort((a, b) => a[1] - b[1]); for (const [x, y, s, k] of T0) shade(k, x, y, s); for (const [x, y, s, k] of T0) put(k, x, y, s); g = pre;
   }
 
-  /* —— 坡：沿线滑的物理，离开坡顶就飞 —— */
+  /* —— Slopes: physics sliding along the line, flying off the crest —— */
   initHill() {
     const d = this.d, [lx, ly] = d.l, [rx, ry] = d.r, mkS = P => { const r = new Route('road'); P.forEach(p => r.add(...p)); r.p.forEach(p => p.t = -9); r.fix = 1; return r; }, ln = (a, y, b) => { const P = []; for (let x = a; x < b; x += 10) P.push([x, y]); P.push([b, y]); return P; };
     this.L = mkS(ln(-300, ly, lx)); this.Rr = mkS(ln(rx, ry, 1900)); this.plats = (d.plat || []).map(p => mkS(ln(p[0], p[1], p[2]))); this.fixed = [this.L, ...this.plats, this.Rr]; this.surfs = [...this.fixed]; this.grounds = [[-1500, ly, lx], [rx, ry, 3000], ...(d.plat || []).map(p => [p[0], p[1], p[2], 1])];
@@ -703,7 +690,7 @@ class Level {
     const G = 1050;
     if (v.st === 'wait') { v.v = 0; this.poseOn(v); if (this.own.size) v.sq = .04 + Math.sin(T * 40) * .03; return; }
     if (v.st === 'lift') { v.lt += dt / 1.3; const k = smooth(v.lt), x = this.d.l[0] - 110, y = this.d.l[1]; v.x = lerp(v.lx, x, k); v.y = lerp(v.ly, y, k) - Math.sin(k * Math.PI) * 170 - (1 - k) * 30; v.a = Math.sin(T * 4) * .12; if (v.lt >= 1) { this.resetCar(); v.sq = .2; Kit.sfx.snap(); if (this.linked() || this.fails > 1 && this.routes.length) v.st = 'on'; else this.idle = 5.2; } return; }
-    if (v.st === 'perch') { v.v = 0; this.poseOn(v); if (!this.own.size && this.nextOf(v.r)) { v.st = 'on'; v.v = 130; v.bx = v.x; v.bt = 0; v.eng = 0; honk(v.k); } return; } // 停在平台边上，等下一段路
+    if (v.st === 'perch') { v.v = 0; this.poseOn(v); if (!this.own.size && this.nextOf(v.r)) { v.st = 'on'; v.v = 130; v.bx = v.x; v.bt = 0; v.eng = 0; honk(v.k); } return; } // wait at the platform edge for the next road
     if (v.st === 'on') {
       const r = v.r; r.at(v.s + 14, _a); r.at(v.s - 14, _b); let tx = _a.x - _b.x, ty = _a.y - _b.y, l = hyp(tx, ty) || 1; tx /= l; ty /= l;
       r.at(v.s + 34, _a); const ax = _a.x, ay = _a.y; r.at(v.s, _a); const mx = _a.x, my = _a.y; r.at(v.s - 34, _b); const a1 = Math.atan2(my - _b.y, mx - _b.x), a2 = Math.atan2(ay - my, ax - mx); let da = a2 - a1; if (da > Math.PI) da -= TAU; if (da < -Math.PI) da += TAU; const kap = -da / 34;
@@ -718,10 +705,10 @@ class Level {
       if (goal && v.v < 60) this.arrive(v);
       return;
     }
-    // 飞在空中
+    // in the air
     const px = v.x, py = v.y; v.vy += G * dt; v.x += v.vx * dt; v.y += v.vy * dt; v.air += dt; if (v.x > v.goal.x - 170 && v.y < this.d.r[1] + 6) v.vx *= Math.exp(-dt * 4); v.a += (clamp(Math.atan2(v.vy, Math.abs(v.vx) + 160), -.7, .8) - v.a) * dt * 3; if (v.air > .3 && !v.woo) { v.woo = 1; tn(500, 1100, .4, .1); }
     if (v.air > .06) for (const r of this.surfs) for (let i = 1; i < r.p.length; i++) {
-      const a = r.p[i - 1], b = r.p[i], dx = b.x - a.x, dy = b.y - a.y, d0 = (px - a.x) * dy - (py - a.y) * dx, d1 = (v.x - a.x) * dy - (v.y - a.y) * dx; if (d0 < 0 || d1 > 0) continue; // 只从上面落下来
+      const a = r.p[i - 1], b = r.p[i], dx = b.x - a.x, dy = b.y - a.y, d0 = (px - a.x) * dy - (py - a.y) * dx, d1 = (v.x - a.x) * dy - (v.y - a.y) * dx; if (d0 < 0 || d1 > 0) continue; // only land from above
       const l2 = dx * dx + dy * dy || 1, t = ((v.x - a.x) * dx + (v.y - a.y) * dy) / l2; if (t < -.15 || t > 1.15) continue;
       const l = Math.sqrt(l2), im = Math.abs(v.vx * -dy + v.vy * dx) / l; v.r = r; v.s = r.c[i - 1] + clamp(t, 0, 1) * l; v.v = (v.vx * dx + v.vy * dy) / l; if (Math.abs(v.v) < 60) v.v = 60; v.st = 'on'; v.sq = clamp(im / 1800, .05, .3); if (im > 150) { Kit.sfx.snap(); dust(v.x, v.y, 12, '#ffffff', 110); } this.poseOn(v); return;
     }
@@ -733,7 +720,7 @@ class Level {
   linked() { let r = this.L, n = 0; while (r && n++ < 12) { if (r === this.Rr) return true; const h = this.near(r.end.x, r.end.y, r, 34); r = h && h.r !== this.L ? h.r : null; } return false; }
   goHill() { const v = this.V[0]; if (v.st === 'wait') { v.st = 'on'; v.v = 120; v.bx = v.x; v.bt = 0; v.eng = 0; honk(v.k); } }
 
-  /* —— 写字：宽松描红 —— */
+  /* —— Writing: forgiving tracing —— */
   initWrite() {
     const k = 6, X = 590 - 50 * k, Y = 412 - 50 * k; this.G = GLYPH[this.d.glyph].map(s => svgPts(s, ([x, y]) => [X + x * k, Y + y * k])); this.si = 0; this.pg = 0; this.off = [0, 0];
     this.guides = this.G.map(P => { const p = new Path2D(); P.forEach((a, i) => p[i ? 'lineTo' : 'moveTo'](a[0], a[1])); return p; });
@@ -753,7 +740,7 @@ class Level {
     this.drive(v, dt, 1.5); if (r.done && v.s >= r.len - 2) { const i = this.routes.indexOf(r); if (i < this.G.length - 1) { v.nr = this.routes[i + 1]; v.x0 = v.x; v.y0 = v.y; v.hopT = 0; tn(400, 800, .2, .1); } else this.arrive(v); }
   }
 
-  /* —— 迷宫 —— */
+  /* —— Maze —— */
   initMaze() {
     const { cols: C, rows: Rn, seed } = this.d, c = Math.min(1010 / C, 604 / Rn), X = (W - C * c) / 2, Y = (H - 14 - Rn * c) / 2 + 6, r = rng(seed); this.mz = { C, R: Rn, c, X, Y }; const o = this.open = Array.from({ length: C * Rn }, () => [0, 0, 0, 0]), D = [[1, 0], [0, 1], [-1, 0], [0, -1]], seen = new Set([0]), sk = [0];
     while (sk.length) { const n = sk[sk.length - 1], x = n % C, y = n / C | 0, op = []; D.forEach(([a, b], k) => { const q = x + a, w = y + b; if (q >= 0 && w >= 0 && q < C && w < Rn && !seen.has(w * C + q)) op.push(k); }); if (!op.length) { sk.pop(); continue; } const k = op[r() * op.length | 0], m = (y + D[k][1]) * C + x + D[k][0]; o[n][k] = 1; o[m][(k + 2) % 4] = 1; seen.add(m); sk.push(m); }
@@ -771,7 +758,7 @@ class Level {
     for (const m of p.slice(1)) { const [a, b] = this.cxy(m); r.penTo(a, b, true); this.cells.push(m); this.cn.push(r.p.length); tn(520 + this.cells.length * 28, undefined, .08, .07, 'triangle'); if (m === v.goal.cell) { r.done = true; v.goal.t = 0; Kit.sfx.ding(); break; } }
   }
 
-  /* —— 通用 —— */
+  /* —— Shared —— */
   drive(v, dt, boost = 1) {
     const r = v.r, rem = r.len - v.s; let tg = rem > 2 && (r.go || this.mode !== 'road') ? clamp(v.base * boost + (rem - 200) * .85, v.base * .5, v.base * 2.7) : 0; if (!r.done) tg = Math.min(tg, rem * 7);
     if (this.V.length > 1 && this.yield(v)) { v.wait += dt; if (v.wait < 1.6) tg = 0; if (v.wait > .25 && !v.hk) { v.hk = 1; honk(v.k); v.sq = .1; } if (v.wait > 3) v.wait = 0; } else { v.wait = Math.max(0, v.wait - dt * .5); if (!v.wait) v.hk = 0; }
@@ -792,11 +779,11 @@ class Level {
     if (this.mode === 'write') { p.tr = 1; if (!this.trace(x, y)) { this.tapWorld(p); this.doodle(p); } else this.own.set(p.id, 1); return; }
     if (this.mode === 'maze') { p.mz = 1; const [a, b] = this.cxy(this.cells[this.cells.length - 1]); if (hyp(a - x, b - y) > this.mz.c * 1.7) { this.tapWorld(p); this.doodle(p); } this.own.set(p.id, 1); return; }
     if (this.mode === 'hill') { const v = this.V[0]; if (hyp(x - v.x, y - v.y + 30) < 80) { v.jump(260); honk(v.k); } if (!this.own.size) return this.hillDown(p); return this.doodle(p); }
-    // 找最近的车头或路头
+    // find the nearest car front or road end
     let bv = null, bd = this.fails > 1 ? 190 : 150, atCar = false;
     for (const v of this.V) { if (v.home2) continue; const e = v.r.end, de = v.r.done ? 1e9 : hyp(e.x - x, e.y - y), dc = hyp(v.x - x, v.y - 25 - y); if (de < bd) { bd = de; bv = v; atCar = false; } if (dc < bd - 20) { bd = dc; bv = v; atCar = true; } }
     if (bv) { const o = [...this.own.entries()].find(([, q]) => q.v === bv); if (o && !(o[1].still && T - o[1].t > .3)) { this.doodle(p); return; } if (o) this.own.delete(o[0]); this.own.set(p.id, { v: bv, t: T, still: true, x, y, car: atCar && bv.r.len - bv.s > 90 }); if (atCar && hyp(bv.r.end.x - x, bv.r.end.y - y) > 60 || bv.r.p.length === bv.r.lead) { bv.jump(200); honk(bv.k); } else Kit.sfx.tap(); dust(x, y, 8, '#ffffff', 60); return; }
-    // 从家往回画也行
+    // drawing back from home works too
     this.tapWorld(p); this.doodle(p);
   }
   hillDown(p) { const s = this.near2(p.x, p.y), r = new Route('road'); r.wd = 20; r.plain = 1; r.add(s.x, s.y); r.dx = 1; r.dy = 0; r.go = 1; this.own.set(p.id, { r, sx: p.x, sy: p.y }); this.surfs.push(r); this.routes.push(r); if (this.routes.length > 9) { const q = this.routes.shift(); this.surfs = this.surfs.filter(a => a !== q || a === this.V[0].r); } Kit.sfx.tap(); }
@@ -825,14 +812,14 @@ class Level {
     if (p.dd) { p.dd.live = false; p.dd.born = T; if (this.mode === 'road' && !this.won && p.dd.len > 60) this.adopt(p.dd); }
     if (o && o.r) this.hillUp(o); if (o && o.v) { this.idle = 3; o.v.r.lift = T; if (!o.v.r.done && o.v.r.go) o.v.stuck = 0; }
   }
-  // 没从车头开始画：如果这条线的一头离路头不远，就帮他接上
+  // Did not start at the car: if one end of the line is close to the road end, join them
   adopt(d) { const P = d.p; let b = null, bd = 260; for (const v of this.V) { if (v.r.done || v.home2) continue; const e = v.r.end, a = hyp(P[0].x - e.x, P[0].y - e.y), z = hyp(d.end.x - e.x, d.end.y - e.y); if (a < bd) { bd = a; b = [v, 0]; } if (z < bd) { bd = z; b = [v, 1]; } } if (!b) { this.fails++; this.idle = 5.4; this.say1('start', '从小车这里开始画哦！'); return; } const Q = b[1] ? P.slice().reverse() : P; this.free = this.free.filter(r => r !== d); for (const q of Q) this.extend(b[0], q.x, q.y); }
   arrive(v) { if (v.home2) return; v.home2 = 1; v.v = 0; if (v.goal) { v.goal.lit = 1; v.goal.t = 0; burst(v.goal.x, v.goal.y - 90, 20, 300); } v.jump(420); honk(v.k); if (this.V.every(o => o.home2)) this.win(); else Kit.sfx.ding(); }
   win() {
     this.won = T; this.hint = null; this.own.clear(); done.add(this.n); Kit.store.set('doodle.done', [...done]); Kit.sfx.win(); const v = this.V[0], G = v.goal; Kit.confetti(sx(G ? G.x : 590), sy(G ? G.y - 120 : 300), { n: 80, colors: RB }); say([this.d.win, this.d.win + '太棒了！']); for (const r of this.routes) r.win = 1; this.winBtns();
     for (const q of this.props) q.t = -Math.random() * .4;
   }
-  guide() { // 示范路线（世界坐标）；也给自动测试用
+  guide() { // demo route (world coordinates); also used by automated tests
     if (this.mode === 'write') return this.si < this.G.length ? this.G[this.si].slice(Math.max(0, this.pg - 1)) : []; if (this.mode === 'maze') return even((this.bfs(this.cells[this.cells.length - 1], this.V[0].goal.cell, 999) || [0]).map(this.cxy).concat([this.cxy(this.V[0].goal.cell)]), 12);
     if (this.mode === 'hill') { const d = this.d; return spline(d.hint2 && this.routes.some(r => r.done && r.end.x > d.plat[0][0] - 10) ? d.hint2 : d.hint || [d.l, [(d.l[0] + d.r[0]) / 2, (d.l[1] + d.r[1]) / 2 - 24], d.r]); }
     const v = this.V.find(v => !v.r.done); if (!v) return []; const e = v.r.end, P = [[e.x, e.y]], q = [...this.pend(v), ...(this.V.length < 2 ? this.stars.filter(s => !s.got && s.x > e.x + 40) : [])].filter(a => this.V.length < 2 || this.V.find(o => !o.r.done && this.mine(a, o)) === v); let c = e; while (q.length) { q.sort((a, b) => hyp(a.x - c.x, a.y - c.y) - hyp(b.x - c.x, b.y - c.y)); c = q.shift(); P.push([c.x, c.y]); } const G = v.goal; if (P.length === 1 && Math.abs(G.x - e.x) > 200) { const dy = Math.abs(G.y - e.y) < 60 ? 46 : 0; P.push([lerp(e.x, G.x, .33), lerp(e.y, G.y, .22) - dy], [lerp(e.x, G.x, .66), lerp(e.y, G.y, .78) + dy * .5]); } P.push([G.x, G.y]); return spline(P);
@@ -864,7 +851,7 @@ class Level {
     if (this.mode === 'write') this.drawGuide();
     for (const v of this.V) if (v.goal && v.goal.key === 'tower') put('runway', v.goal.x - 46, v.goal.y + 4, this.gs(v.goal));
     drawRoutes(this.free); drawRoutes(this.routes);
-    if (!hill) { // 先铺所有影子，再摆东西
+    if (!hill) { // all shadows first, then the objects
       for (const o of this.extra) o.shadow(age); for (const o of this.props) o.shadow(age - .15);
       for (const v of this.V) if (v.goal) shade(v.goal.key, this.gx(v.goal), this.gy(v.goal), this.gs(v.goal) * back(age * 2.4 - .2));
       for (const q of this.via) if (!q.got && q.k === 'pal' || q.k === 'gas' || q.k === 'wagon' && !q.got) shade(q.key, q.x, q.y + (q.k === 'pal' ? -14 : q.k === 'gas' ? -28 : 5), back(age * 2.4 - .3)); for (const v of this.V) if (age > .5) shadeVeh(v);
@@ -873,7 +860,7 @@ class Level {
     for (const v of this.V) if (v.goal) this.drawGoal(v.goal, v.goal.key, this.gx(v.goal), this.gy(v.goal), this.gs(v.goal), age);
     for (const q of this.via) if (!q.got || q.k !== 'wagon') { const k = q.got ? 0 : Math.sin(T * 4 + q.x) * 4, s = back(age * 2.4 - .3); if (q.k === 'pal') { if (!q.got) put(q.key, q.x, q.y - 14 - Math.abs(k) * 1.3, s); } else if (q.k === 'storm') { if (q.got) put('rainbow', q.x, q.y, 1.2 * back((T - q.got) * 2)); else put('storm', q.x + k * .6, q.y, s); } else if (q.k === 'ring') put(q.got ? 'ring:1' : 'ring', q.x, q.y, s * (1 + (q.got ? Math.max(0, .4 - (T - q.got)) : 0)), k * .01); else if (q.k === 'isle') put(q.key, q.x, q.y + k, s); else if (q.k === 'gas') put('gas', q.x, q.y - 28, s * .95); else if (q.k === 'wagon') { put(q.key, q.x, q.y + 5, s); for (const [x, r] of SPR.wagon.wh) put('wheel:14', q.x + x, q.y - r + 5, s); } }
     for (const s of this.stars) { if (!s.got) put('star', s.x, s.y + Math.sin(T * 2 + s.x) * 4, (1 + Math.sin(T * 3 + s.y) * .04) * back(age * 2 - .4), Math.sin(T * 1.4 + s.x) * .1); else { const k = (T - s.got) / .5; if (k < 1) put('star', lerp(s.x, s.v.x, k), lerp(s.y, s.v.y - 40, k) - Math.sin(k * 3.14) * 90, 1.2 - k * .8, k * 5); } }
-    // 路头发光圈：告诉他从这里接着画
+    // glowing ring at the road end: carry on drawing from here
     if (!this.won && !this.mini && this.mode !== 'write') { const ring = r => { if (r.done) return; const k = (T * .8) % 1, e = r.end; g.globalAlpha = (1 - k) * .8; g.strokeStyle = skin.ghost; g.lineWidth = 3.4; g.beginPath(); g.arc(e.x, e.y, 14 + smooth(k) * 44, 0, TAU); g.stroke(); g.globalAlpha = .28; g.fillStyle = skin.ghost; g.beginPath(); g.arc(e.x, e.y, 18 + Math.sin(T * 5) * 3, 0, TAU); g.fill(); g.globalAlpha = 1; g.beginPath(); g.arc(e.x, e.y, 8, 0, TAU); g.fill(); }; if (hill) { if (v0.st === 'perch') { if (!this.own.size) ring(v0.r); } else if (v0.st === 'wait' && !this.own.size) { ring(this.L); if (this.routes.length) ring(this.routes[this.routes.length - 1]); } } else for (const v of this.V) if (!v.r.done && !drawing(v)) ring(v.r); }
     if (!this.won && !this.mini && this.fails > 1 && this.mode !== 'write' && !this.own.size && !this.V.some(v => Math.abs(v.v) > 20)) this.ghost(this.gc && T - this.gt < .5 ? this.gc : (this.gt = T, this.gc = this.guide()), 1e9);
     if (this.hint) this.ghost(this.hint.P, this.hint.t / this.hint.d);
@@ -886,7 +873,7 @@ class Level {
   }
   bubble(x, y, key) { x = clamp(x, 90, W - 90); y = clamp(y, 100, H); g.fillStyle = rgba(skin.sh, .25); rrect(x - 66, y - 48, 140, 108, 34); g.fill(); g.fillStyle = '#fff8ea'; rrect(x - 70, y - 54, 140, 108, 34); g.fill(); g.beginPath(); g.arc(x + 40, y + 66, 8, 0, TAU); g.fill(); const D = SPR[key.split(':')[0]], s = Math.min(100 / D.w, 84 / D.h); put(key, x + (D.x - D.w / 2) * s, y + (D.y - D.h / 2) * s, s); }
   ghost(P, k) { g.save(); g.lineCap = 'round'; const n = Math.min(P.length, Math.ceil(smooth(clamp(k, 0, 1)) * P.length)); g.strokeStyle = skin.ghost; g.lineWidth = 8; g.globalAlpha = k > 1e6 ? .5 : .85; g.setLineDash([.1, 22]); g.beginPath(); for (let i = 0; i < n; i++) g[i ? 'lineTo' : 'moveTo'](P[i][0], P[i][1]); g.stroke(); g.restore(); }
-  drawGuide() { // 雪地里压出来的槽：左上内侧有影子，右下边沿受光
+  drawGuide() { // groove pressed into snow: shadow inside the upper left, light on the lower right edge
     g.save(); g.lineCap = g.lineJoin = 'round'; const L = this.guides, all = (c, lw, a = 1) => { for (const p of L) st(p, c, lw, a); }; g.save(); g.translate(2.5, 3); all('#ffffff', 104); g.restore(); all('#8fabcf', 98); g.save(); g.translate(5, 6.5); all('#b7cbe2', 86); g.translate(2, 2.5); all('#cbdaea', 76); g.restore();
     if (this.mini) return g.restore(); L.forEach((p, i) => { if (i > this.si) { g.setLineDash([.1, 22]); st(p, '#ffffff', 6, .8); g.setLineDash([]); } });
     if (this.si < this.G.length && !this.won) { const P = this.G[this.si], e = P[P.length - 1], c = P[Math.min(P.length - 1, this.pg)], k = (T * .8) % 1; g.fillStyle = skin.ghost; for (let i = this.pg + 3; i < P.length - 4; i += 2) { if ((i & 1) !== (P.length & 1)) i++; if (i >= P.length - 4) break; const m = Math.max(0, Math.sin(T * 5 - i * .11)); g.globalAlpha = .55 + m * .45; g.beginPath(); g.arc(P[i][0], P[i][1], 3.6 + m * 4, 0, TAU); g.fill(); } g.strokeStyle = skin.ghost; g.lineWidth = 4; g.globalAlpha = 1 - k; g.beginPath(); g.arc(c[0], c[1], 22 + smooth(k) * 40, 0, TAU); g.stroke(); g.globalAlpha = 1; put('star', e[0], e[1], .95 + Math.sin(T * 4) * .07); }
@@ -896,7 +883,7 @@ class Level {
 const rnd2 = (r, a, b) => a + r() * (b - a);
 function nextLevel(n) { if (n + 1 < LV.length) go(new Level(n + 1)); else go(new Free()); }
 
-/* ---------- 按钮：一片半透明的圆，加一枚细线图标 ---------- */
+/* ---------- buttons: a translucent disc with a thin line icon ---------- */
 class Btn {
   constructor(ic, x, y, r, fn, main = 0) { Object.assign(this, { ic, x, y, r, fn, main, t: 9, b: T }); }
   hit(x, y) { return hyp(x - this.x, y - this.y) < this.r + 14; }
@@ -908,14 +895,14 @@ class Btn {
   }
 }
 
-/* ---------- 9 自由画板 ---------- */
+/* ---------- 9 free board ---------- */
 const TOOLS = ['road', 'rail', 'air', 'chalk', 'erase'], ITEMS = ['car', 'bus', 'fire', 'police', 'loco', 'bullet', 'plane', 'sun', 'tree', 'house', 'light'];
 const ISTAMP = { sun: 1, tree: 1, house: 1, light: 1 };
 class Free {
   constructor(mini) { this.skinI = mini ? 'board' : Kit.store.get('doodle.skin') || 'board'; this.extra = []; this.seed = 5; this.t0 = T; this.R = []; this.V = []; this.S = []; this.tool = 'road'; this.day = 0; this.idle = 3; this.dr = new Map(); this.loaded = 0; }
   get skin() { return this.skinI; }
   enter() { if (!this.loaded) { this.loaded = 1; this.load(); } say(this.R.length ? '你的画还在哦，接着玩吧！' : '这里随便画！画好路，再放小车上去！'); }
-  solve() { // 目录封面：摆一张热闹的小城
+  solve() { // cover for the menu: a busy little town
     const L = [['road', [[-60, 560], [200, 540], [420, 600], [660, 520], [900, 560], [1260, 500]]], ['road', [[330, 900], [360, 600], [300, 380], [520, 250], [800, 300], [860, 540], [820, 900]]], ['rail', [[-60, 760], [300, 740], [700, 770], [1260, 720]]]];
     for (const [k, P] of L) { const r = new Route(k); r.wd = 46; spline(P).forEach(a => r.add(...a)); r.p.forEach(p => p.t = -9); r.xs = []; this.R.push(r); }
     for (const [k, x, y] of [['house:red', 200, 480], ['tree', 80, 480], ['house:blue', 640, 430], ['tree', 740, 440], ['light:r', 930, 480], ['sun:1', 1010, 170], ['tree', 450, 520], ['house:yellow', 1060, 450]]) this.stamp(k, x, y, 1); for (const s of this.S) s.pop = 0;
@@ -936,7 +923,7 @@ class Free {
   stamp(key, x, y, quiet) { const p = new Prop(key, x, y, .82); if (p.k === 'light') p.lt = 0; if (p.k === 'sun') p.on = key !== 'sun:0'; this.S.push(p); if (this.S.length > 24) this.S.shift(); p.pop = T; if (!quiet) { p.poke(); this.sv = 1; } return p; }
   spawn(key, x, y, quiet) { const v = new Veh(key, { sc: .74 }); if (v.k === 'loco') v.cars = ['wagon:fruit', 'wagon:zoo'].map(k => ({ key: k, D: SPR.wagon, x, y, a: 0, f: 1, ft: 1 })); if (v.k === 'bullet') v.cars = ['coach:blue', 'coach:blue'].map(k => ({ key: k, D: SPR.coach, x, y, a: 0, f: 1, ft: 1 })); v.x = x; v.y = y; v.base = v.kind === 'air' ? 230 : v.k === 'bullet' ? 260 : v.kind === 'rail' ? 170 : rnd(150, 200); v.dir = 1; v.tr = []; this.snap(v, 170); this.V.push(v); if (this.V.length > 14) { const o = this.V.shift(); burst(o.x, o.y); } if (!quiet) { v.jump(300); honk(v.k); this.sv = 1; } return v; }
   snap(v, rad) { let b = null, bd = rad; for (const r of this.R) if (r.kind === v.kind) for (let i = 0; i < r.p.length; i++) { const d = hyp(r.p[i].x - v.x, r.p[i].y - v.y); if (d < bd) { bd = d; b = r; v.s = r.c[i]; } } v.r = b; if (b) { v.v = 0; v.tr.length = 0; this.jn = null; v.nj = 0; } return b; }
-  // 交叉口：两条同类的线相交或端点搭上，就能互相拐过去
+  // junctions: two lines of the same kind that cross or touch at the ends let cars turn
   link() { for (const r of this.R) r.xs = []; const L = this.R.filter(r => r.kind !== 'chalk'); for (let a = 0; a < L.length; a++) for (let b = a + 1; b < L.length; b++) { const p = L[a], q = L[b]; if (p.kind !== q.kind) continue; let last = -99; for (let i = 0; i < p.p.length; i += 2) { let bd = i < 2 || i > p.p.length - 4 ? 34 : 11, bj = -1; for (let j = 0; j < q.p.length; j++) { const d = hyp(p.p[i].x - q.p[j].x, p.p[i].y - q.p[j].y), m = j < 2 || j > q.p.length - 3 ? 34 : bd; if (d < m && d < 34) { if (bj < 0 || d < bd) { bd = Math.min(bd, d); bj = j; } } } if (bj >= 0 && p.c[i] - last > 70) { last = p.c[i]; p.xs.push({ s: p.c[i], o: q, os: q.c[bj] }); q.xs.push({ s: q.c[bj], o: p, os: p.c[i] }); } } } }
   down(p) {
     this.idle = 0; this.hint = null; const X = sx(p.x), Y = sy(p.y), k = this.item(X, Y); if (k) { p.drag = { key: this.keyOf(k), k, n: 1 }; Kit.sfx.pop(); return; }
@@ -948,7 +935,7 @@ class Free {
     const r = new Route(this.tool, this.tool === 'chalk' ? RB[(this.ci = (this.ci || 0) + 1) % 7] : this.tool === 'air' ? '#fff0d2' : null); r.wd = this.tool === 'rail' ? 42 : 44; r.add(x, y); r.add(x + .1, y); r.live = true; r.xs = []; this.R.push(r); p.r = r; Kit.sfx.tap(); dust(p.x, p.y, 8, '#ffffff', 60);
   }
   poke(s) { if (s.k === 'sun') { s.on = !s.on; s.key = 'sun:' + (s.on ? 1 : 0); } if (s.k === 'light') { s.red = !s.red; s.lt = 0; Kit.sfx.ding(); s.t = 0; } else if (s.k === 'house') { s.lit = !s.lit; s.key = s.key.split(':').slice(0, 2).join(':') + (s.lit ? ':1' : ''); s.t = 0; Kit.sfx.ding(); } else s.poke(); }
-  rub(p) { // 橡皮：擦掉碰到的一截
+  rub(p) { // eraser: removes the stretch it touches
     let ch = 0; const out = []; for (const r of this.R) { let hit = false; for (const q of r.p) if (hyp(q.x - p.x, q.y - p.y) < 40) { hit = true; break; } if (!hit) { out.push(r); continue; } ch = 1; let cur = null; const push = () => { if (cur && cur.len > 50) out.push(cur); cur = null; }; for (const q of r.p) { if (hyp(q.x - p.x, q.y - p.y) < 40) push(); else { if (!cur) { cur = new Route(r.kind, r.color); cur.wd = r.wd; } cur.add(q.x, q.y); cur.end.t = -9; } } push(); }
     if (ch) { this.R = out; this.link(); for (const v of this.V) if (v.r && !out.includes(v.r)) this.snap(v, 60); this.sv = 1; } const n = this.V.length + this.S.length; this.V = this.V.filter(v => hyp(v.x - p.x, v.y - 20 - p.y) > 44); this.S = this.S.filter(s => hyp(s.x - p.x, s.y + s.cy - p.y) > 46); if (n > this.V.length + this.S.length) { burst(p.x, p.y, 14, 200); Kit.sfx.pop(); this.sv = 1; } dust(p.x, p.y, 3, '#ffffff', 60);
   }
@@ -972,7 +959,7 @@ class Free {
       v.v += (tg - v.v) * Math.min(1, dt * 6); const s0 = v.s; v.s += v.dir * v.v * dt; v.nj -= dt;
       if (v.nj <= 0 && r.xs) for (const x of r.xs) if ((x.s - s0) * (x.s - v.s) <= 0) { const end = !r.closed && (x.s < 26 || x.s > r.len - 26); if (end || Math.random() < .45) { const D = Math.cos, o = x.o; o.at(Math.min(o.len, x.os + 24), _a); o.at(Math.max(0, x.os - 24), _b); const dot = (_a.x - _b.x) * c + (_a.y - _b.y) * s; v.r = o; v.s = x.os; v.dir = !o.closed && x.os < 30 ? 1 : !o.closed && x.os > o.len - 30 ? -1 : Math.abs(dot) < 14 ? pickOne([1, -1]) : dot > 0 ? 1 : -1; v.nj = .5; break; } }
       const q = v.r; if (v.s > q.len) { if (q.closed) v.s -= q.len; else { v.s = q.len; if (!q.live) { v.dir = -1; if (T - (v.ut || 0) > 1) v.jump(150); v.ut = T; } else v.v = 0; } } else if (v.s < 0) { if (q.closed) v.s += q.len; else { v.s = 0; v.dir = 1; if (T - (v.ut || 0) > 1) v.jump(150); v.ut = T; } }
-      // 朝向：前后轴；靠右行
+      // heading: front and rear axles; keep right
       const wr = a => q.closed ? (a + q.len) % q.len : clamp(a, 0, q.len), L = v.D.len * v.sc * .3; q.at(wr(v.s + v.dir * L), _a); q.at(wr(v.s - v.dir * L), _b); const px = v.x, py = v.y; if (hyp(_a.x - _b.x, _a.y - _b.y) > 3) v.pose(v, _a.x, _a.y, _b.x, _b.y, dt); if (v.kind === 'road') { v.x -= Math.sin(v.a) * 9; v.y += Math.cos(v.a) * 9; } if (hyp(v.x - px, v.y - py) < 60) { v.x = lerp(px, v.x, .55); v.y = lerp(py, v.y, .55); }
       if (v.cars.length) { const t = v.tr, z = t[0]; if (!z || hyp(z.x - v.x, z.y - v.y) > 5) { t.unshift(t.length > 150 ? Object.assign(t.pop(), { x: v.x, y: v.y }) : { x: v.x, y: v.y }); } let d = v.D.len * v.sc * .5; for (const k of v.cars) { const l = k.D.len * v.sc; d += l * .5 + 4; this.trail(t, d - l * .28, _a, v); this.trail(t, d + l * .28, _b, v); d += l * .5; if (hyp(_a.x - _b.x, _a.y - _b.y) > 2) v.pose(k, _a.x, _a.y, _b.x, _b.y, dt); } }
       vehFx(v, dt); sp = Math.max(sp, v.v);
@@ -996,7 +983,7 @@ class Free {
 function rrect(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function icon(key, x, y, w, h) { const k = key.split(':')[0], D = SPR[k], s = Math.min(w / D.w, h / D.h); const X = x + (D.x - D.w / 2) * s, Y = y + (D.y - D.h / 2) * s; put(key, X, Y, s); if (D.wh) for (const [a, r] of D.wh) put(WH[r], X + a * s, Y - r * s, s); if (D.over) put('loco:~', X, Y, s); }
 
-/* ---------- 10 开始画面与选关 ---------- */
+/* ---------- 10 title and level select ---------- */
 class Title {
   constructor() { this.skin = 'board'; this.t0 = T; this.props = []; this.seed = 3; }
   layout() {
@@ -1017,7 +1004,7 @@ class Title {
   draw(dt) { const a = T - this.t0; drawRoutes(this.R); for (const o of this.props) o.shadow(a); if (a > .4) for (const v of this.V) shadeVeh(v); for (const o of this.props) o.draw(a); if (a > .4) for (const v of this.V) drawVeh(v); drawParts(dt); }
   drawUi() { const p = vh > vw, k = this.K, a = smooth((T - this.t0) * 1.6); put('txt:画条路，车就跑:54', vw / 2, vh * (p ? .075 : .115), k * (.96 + a * .04), 0, 1, 1, a); }
 }
-/* 缩略图：把真的关卡按小尺寸画一遍。每帧最多画一张，不卡 */
+/* Thumbnails: draw the real level at a small size. At most one per frame */
 const thumbs = new Map(); let jobs = [];
 function thumb(n, w, h, solved) { const key = [n, Math.round(w), Math.round(h), solved ? 1 : 0].join(); let t = thumbs.get(key); if (!t) { thumbs.set(key, t = { c: null, t0: 0 }); jobs.push(() => { t.c = renderMini(n, w, h, solved); t.t0 = T; }); } return t; }
 function renderMini(n, w, h, solved) {
@@ -1026,16 +1013,16 @@ function renderMini(n, w, h, solved) {
   const bg = bakeBg(skin, w, h, R, (q, r) => s.paintBg(q, r), n + 2); g.drawImage(bg, 0, 0); g.setTransform(R * S, 0, 0, R * S, R * ox, R * oy); g.imageSmoothingQuality = 'high'; const pk = parts.map(p => p.l); parts.forEach(p => p.l = 0); s.draw(0); parts.forEach((p, i) => p.l = pk[i]);
   bg.width = 0; [g, vw, vh, S, ox, oy, skin, scene, boil, btns] = k0; return c;
 }
-function drawCard(c, i, age, th) { // 一张小画：圆角、长影子，没有边框
+function drawCard(c, i, age, th) { // small picture: rounded corners, long shadow, no frame
   c.t += 1 / 60; const k = c.t < .5 ? 1 - Math.sin(c.t * 18) * Math.exp(-c.t * 8) * .05 : 1, e = back(age * 2 - i * .07); if (e <= 0) return false; const { w, h } = c, r = Math.min(26, h * .14); g.save(); g.translate(c.x + w / 2, c.y + h / 2); g.scale(k * e, k * e); g.translate(-w / 2, -h / 2);
   for (let q = 1; q < 6; q++) { g.fillStyle = rgba(skin.sh, .07); rrect(q * 2.4, q * 2, w, h, r); g.fill(); } g.save(); rrect(0, 0, w, h, r); g.clip(); g.fillStyle = rgba(skin.lit, .08); g.fillRect(0, 0, w, h); if (th.c) { g.globalAlpha = smooth((T - th.t0) * 3); g.drawImage(th.c, 0, 0, w, h); g.globalAlpha = 1; } g.restore(); g.strokeStyle = 'rgba(255,248,232,.35)'; g.lineWidth = 1.4; rrect(.7, .7, w - 1.4, h - 1.4, r); g.stroke(); return true;
 }
-class Cards { // 目录和选关共用
+class Cards { // shared by the menu and level select
   down(p) { const c = this.cards.find(c => p.X > c.x && p.X < c.x + c.w && p.Y > c.y && p.Y < c.y + c.h); if (c) { c.t = 0; Kit.sfx.pop(); p.card = c; } else { Kit.sfx.tap(); burst(p.x, p.y, 9, 160); } }
   move() { } up(p, cancel) { const c = p.card; if (c && !cancel && p.X > c.x - 20 && p.X < c.x + c.w + 20 && p.Y > c.y - 20 && p.Y < c.y + c.h + 20) this.open(c); }
   update() { } draw(dt) { drawParts(dt); } paintBg() { }
 }
-// 大目录：六张不同的纸 + 自由画板
+// main menu: six papers plus the free board
 const FACE = [2, 6, 13, 18, 25, 40];
 class MapScene extends Cards {
   constructor() { super(); this.skin = 'board'; this.t0 = T; this.seed = 9; }
@@ -1060,21 +1047,21 @@ class Chap extends Cards {
   drawUi() { for (const c of this.cards) { const { w, h, l, i } = c, nx = l.n === this.nx; if (nx) { const k = (T * .5) % 1; g.strokeStyle = '#ffd27a'; g.globalAlpha = (1 - k) * .8; g.lineWidth = 3; rrect(c.x - k * 12, c.y - k * 12, w + k * 24, h + k * 24, 26 + k * 10); g.stroke(); g.globalAlpha = 1; } if (!drawCard(c, i, T - this.t0, thumb(l.n, w, h, done.has(l.n)))) continue; if (nx) { g.strokeStyle = '#ffd27a'; g.lineWidth = 4; rrect(2, 2, w - 4, h - 4, 24); g.stroke(); } if (done.has(l.n)) put('star', w - 26, 26, .62); g.restore(); } }
 }
 
-/* ---------- 切换：黑板擦一抹 ---------- */
+/* ---------- transition: one wipe of the eraser ---------- */
 function wipe() { if (!g) return; const c = trans?.c || mk($c.width, $c.height); if (c.width !== $c.width || c.height !== $c.height) { c.width = $c.width; c.height = $c.height; } const q = c.getContext('2d'); q.setTransform(1, 0, 0, 1, 0, 0); q.clearRect(0, 0, c.width, c.height); q.drawImage($c, 0, 0); trans = { c, t: 0 }; Kit.noise({ d: .5, v: .2, freq: 900, to: 2600 }); }
 function setSkin() { skin = SKINS[scene.skin]; dropSprites(scene.skin); { const pg = g; bgc = bakeBg(skin, vw, vh, R, (q, r) => scene.paintBg(q, r), scene.seed || (scene.n ?? 0) + 2); g = pg; } }
 function go(s) { wipe(); jobs = []; for (const [k, t] of thumbs) if (!t.c) thumbs.delete(k); if (s instanceof Level) thumbs.clear(); for (const p of parts) p.l = 0; pts.clear(); Snd.engine(0); scene = s; relayout(); s.enter?.(); }
-function fit() { // 全部内容放得下；转屏后画到边上的路也要看得见
+function fit() { // everything must fit; roads drawn near the edge stay visible after rotating
   let x0 = 0, y0 = 0, x1 = W, y1 = H; const inc = r => { for (const p of r.p) { if (p.x > -90 && p.x < x0) x0 = p.x - 30; if (p.x < W + 400 && p.x > x1) x1 = p.x + 30; if (p.y < y0) y0 = p.y - 30; if (p.y > y1) y1 = p.y + 30; } };
   if (scene instanceof Free) { scene.R.forEach(inc); for (const s of [...scene.S, ...scene.V]) { x0 = Math.min(x0, s.x - 60); x1 = Math.max(x1, s.x + 60); y0 = Math.min(y0, s.y - 100); y1 = Math.max(y1, s.y + 30); } } else if (scene instanceof Level && scene.mode === 'road') scene.routes.forEach(r => inc({ p: r.p.slice(r.lead) }));
   S = Math.min(vw / (x1 - x0), vh / (y1 - y0)); ox = (vw - (x1 - x0) * S) / 2 - x0 * S; oy = (vh - (y1 - y0) * S) / 2 - y0 * S;
 }
 function relayout() { if (!g) return; const os = bakeRes; fit(); bakeRes = clamp(S * R, 1, 2.2); if (Math.abs(os - bakeRes) > .01) dropSprites(null); skin = SKINS[scene.skin]; scene.layout(); setSkin(); }
 
-/* ---------- 11 输入与主循环 ---------- */
+/* ---------- 11 input and main loop ---------- */
 const pts = new Map(); let chalkV = 0;
 $c.addEventListener('pointerdown', e => {
-  e.preventDefault(); Snd.init(); setTimeout(() => Snd.init(), 80); const X = e.clientX, Y = e.clientY; if (trans && trans.t < .25) return;
+  e.preventDefault(); Snd.init(); setTimeout(() => Snd.init(), 80); Kit.music('doodle'); const X = e.clientX, Y = e.clientY; if (trans && trans.t < .25) return;
   if (X < 88 && Y < 88 || X > vw - 88 && Y < 88) return; if (pts.size > 9) return;
   const p = { id: e.pointerId, x: wx(X), y: wy(Y), X, Y, t: T }; const b = btns.slice().reverse().find(b => b.hit(X, Y)); pts.set(e.pointerId, p);
   if (b) { b.t = 0; b.held = 1; p.b = b; Kit.sfx.pop(); if (b.now) b.fn(); return; }

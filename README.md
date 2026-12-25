@@ -29,6 +29,6 @@ The games themselves are in Chinese, but no reading is needed to play.
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. There is no build step: `index.html` and `home.js` are the home screen, `kit.js` holds shared helpers, and each game is a single HTML file in `games/`.
+Then open http://localhost:8000. There is no build step: `index.html` and `home.js` are the home screen, `kit.js` holds shared helpers, `sound.js` plays the instruments and speech, `songs.js` holds the music, and each game is a single HTML file in `games/`.
 
-3D scenes use [three.js](https://threejs.org) (MIT license).
+3D scenes use [three.js](https://threejs.org) (MIT license). Instruments are recorded samples from VSCO 2 Community Edition (CC0); the voice is synthetic. See [audio/CREDITS.md](audio/CREDITS.md).

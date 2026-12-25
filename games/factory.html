@@ -14,11 +14,13 @@
 <canvas id="c"></canvas>
 <canvas id="grain"></canvas>
 <script src="../kit.js"></script>
+<script src="../sound.js"></script>
+<script src="../songs.js"></script>
 <script>
 'use strict';
-// ───────────────────────── 颜色与小工具 ─────────────────────────
-// 全部颜色都偏向同一束暖光；影子统一用梅子色，不用黑
-// 每一章（选关墙的一行，5 辆车）一套海报配色：主色、亮色、深色、墙面、三种纸
+// ───────────────────────── Colours and helpers ─────────────────────────
+// Every colour leans towards the same warm light; shadows are plum, never black
+// Each chapter (a row on the wall, 5 cars) has its own poster palette: main, bright, dark, wall, three papers
 const SETS = [
   { c: ['#CB4B35', '#E2A83F', '#2F5279'], wall: '#E0A58C', paper: ['#F3E6CE', '#EBC7A6', '#EFD49C'] },
   { c: ['#A8353D', '#EBBE78', '#2C6B69'], wall: '#8DB3AA', paper: ['#D3E0D2', '#EDE6CC', '#B4CCC4'] },
@@ -42,7 +44,7 @@ const al = (c, a) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${a
 const lin = (g, x0, y0, x1, y1, ...st) => { const q = g.createLinearGradient(x0, y0, x1, y1); st.forEach((c, i) => q.addColorStop(i / (st.length - 1), c)); return q; };
 const rad = (g, x, y, r0, r1, ...st) => { const q = g.createRadialGradient(x, y, r0, x, y, r1); st.forEach((c, i) => q.addColorStop(i / (st.length - 1), c)); return q; };
 
-// 画基本形：都以中心点定位
+// basic shapes, all positioned by their centre
 function disc(g, c, x, y, r) { g.fillStyle = c; g.beginPath(); g.arc(x, y, max(0, r), 0, TAU); g.fill(); }
 function box(g, c, x, y, w, h, r = 0) { g.fillStyle = c; g.beginPath(); if (r) g.roundRect(x - w / 2, y - h / 2, w, h, r); else g.rect(x - w / 2, y - h / 2, w, h); g.fill(); }
 function pie(g, c, x, y, r, a0, a1) { g.fillStyle = c; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, a0, a1); g.fill(); }
@@ -50,32 +52,32 @@ function dome(g, c, x, y, rx, ry = rx) { g.fillStyle = c; g.beginPath(); g.ellip
 function poly(g, c, ...p) { g.fillStyle = c; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); g.fill(); }
 function line(g, c, w, ...p) { g.strokeStyle = c; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); }
 function star(g, c, x, y, r, rot = 0) { g.fillStyle = c; g.beginPath(); for (let i = 0; i < 10; i++) { const a = rot - PI / 2 + i * PI / 5, q = i % 2 ? r * .52 : r; g.lineTo(x + cos(a) * q, y + sin(a) * q); } g.closePath(); g.lineJoin = 'round'; g.lineWidth = r * .16; g.strokeStyle = c; g.stroke(); g.fill(); }
-// 玻璃：上深下浅，映着天光，一道斜的反光
+// glass: darker at the top, sky reflection, one slanted highlight
 function glass(g, x, y, w, h, r = 6) {
   g.save(); g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, r); g.clip();
   g.fillStyle = lin(g, x, y - h / 2, x, y + h / 2, '#27405A', '#4F7788', '#9DBDBB'); g.fillRect(x - w / 2, y - h / 2, w, h);
   const q = h * .55, a = x - w * .3; g.globalAlpha = .3; poly(g, '#FFF4DF', a, y + h / 2, a + min(26, w * .3), y + h / 2, a + min(26, w * .3) + q, y - h / 2, a + q, y - h / 2); g.globalAlpha = .16; poly(g, '#FFF4DF', a + min(36, w * .4), y + h / 2, a + min(44, w * .5), y + h / 2, a + min(44, w * .5) + q, y - h / 2, a + min(36, w * .4) + q, y - h / 2);
   g.globalAlpha = .35; g.fillStyle = '#1A2838'; g.fillRect(x - w / 2, y - h / 2, w, 3.5); g.restore();
 }
-// 孔版印刷的颗粒：从上到下越来越密
+// risograph grain: denser from top to bottom
 const cvsOf = (w, h) => { const c = document.createElement('canvas'); c.width = max(1, Math.ceil(w)); c.height = max(1, Math.ceil(h)); return c; };
 const stip = (() => {
   const c = cvsOf(300, 300), g = c.getContext('2d'), d = g.createImageData(300, 300);
   for (let y = 0, i = 0; y < 300; y++) for (let x = 0; x < 300; x++, i += 4) { const t = y / 300; d.data[i] = 75; d.data[i + 1] = 42; d.data[i + 2] = 74; d.data[i + 3] = random() < t ** 1.7 * .62 ? 92 : 0; }
   g.putImageData(d, 0, 0); return c;
 })();
-const fleck = (() => { // 均匀的油墨飞白
+const fleck = (() => { // even ink speckle
   const c = cvsOf(256, 256), g = c.getContext('2d'), d = g.createImageData(256, 256);
   for (let i = 0; i < d.data.length; i += 4) { const r = random(), l = r > .5; d.data[i] = l ? 255 : 60; d.data[i + 1] = l ? 246 : 36; d.data[i + 2] = l ? 228 : 58; d.data[i + 3] = r > .99 ? 30 : r < .014 ? 22 : random() * 11; } g.putImageData(d, 0, 0); return c;
 })();
-// 在当前裁剪区域里铺一层颗粒阴影（覆盖 w×h，中心在原点）
+// grain shadow inside the current clip (covers w×h, centred on the origin)
 function shade(g, w, h, a = .5, from = 0) { g.save(); g.globalAlpha *= a; const t = clamp(h, 60, 420); for (let x = -w / 2; x < w / 2; x += t) g.drawImage(stip, x, -h / 2 + h * from, t, h * (1 - from)); g.restore(); }
 
-// ───────────────────────── 零件 ─────────────────────────
-// 坐标：x 向右为车头，y 向上为负，单位是“图纸单位”。o：r 角度 f/fy 翻转 c 圆角 a 梯形/平行四边形参数
-// wh 车轮 on 贴在别的零件上（窗户等） fix 一开始就装好 d 细节
+// ───────────────────────── Parts ─────────────────────────
+// Coordinates: x to the right is the front, y up is negative, in blueprint units. o: r angle, f/fy flip, c radius, a trapezoid/parallelogram
+// wh wheel, on stuck to another part (windows etc.), fix fitted from the start, d details
 const mk = (k, x, y, w, h, col, o) => ({ k, x, y, w, h, col, r: 0, f: 1, fy: 1, a: .6, c: 0, ...o });
-// 曲线车身：给出上沿的点（从车尾到车头），底边是平的
+// curved body: points of the upper edge from rear to front, flat bottom
 function sp(bot, top, col, o) {
   const xs = top.map(p => p[0]), ys = top.map(p => p[1]), x0 = min(...xs), x1 = max(...xs), y0 = min(...ys), cx = (x0 + x1) / 2, pts = [];
   for (let i = 0; i < top.length - 1; i++) { const a = top[max(0, i - 1)], b = top[i], c = top[i + 1], d = top[min(top.length - 1, i + 2)]; for (let j = 0; j < 8; j++) { const t = j / 8, q = k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3); pts.push([q(0), q(1)]); } }
@@ -107,7 +109,7 @@ function shapePath(g, p) {
     case 'wheel': { const q = WHEELS[p.wt].pts; for (const [x, y] of q) g.lineTo(x * p.R, y * p.R); g.closePath(); break; }
   }
 }
-// 在已经平移旋转好的坐标里画一个零件：底色 → 细节 → 统一的左上暖光、右下梅子色颗粒 → 像厚卡纸一样的受光边
+// Draw a part in already transformed coordinates: base → details → warm upper-left light and plum grain at lower right → lit edge like thick card
 function drawPart(g, p) { if (p.pal) { usePal(p.pal); try { paintPart(g, p); } finally { usePal(0); } } else paintPart(g, p); }
 function paintPart(g, p) {
   g.save(); const flip = () => (p.f < 0 || p.fy < 0) && g.scale(p.f, p.fy); flip();
@@ -116,7 +118,7 @@ function paintPart(g, p) {
   if (p.pat === 'dot') for (let i = 0, y = -p.h / 2 + 18; y < p.h / 2; y += 36, i++) for (let x = -p.w / 2 + (i % 2 ? 36 : 14); x < p.w / 2; x += 44) disc(g, W0, x, y, 8);
   if (p.d) p.d(g, p.w, p.h);
   for (const [x, y, r] of p.arch || []) { disc(g, mix(p.col, K, .72), x * p.f, y, r + 9); }
-  if (p.wh && p.k === 'circle') { g.restore(); return; } // 圆轮会转，光另外盖
+  if (p.wh && p.k === 'circle') { g.restore(); return; } // round wheels turn, their light is laid on separately
   flip(); g.save(); g.rotate(-p.r * PI / 180); const w = p.bw || p.w, h = p.bh || p.h, sml = min(w, h) < 26;
   g.globalCompositeOperation = 'multiply'; g.fillStyle = lin(g, -min(w, h) * .22, -h / 2, min(w, h) * .22, h / 2, '#ffffff', '#ffffff', p.col === W0 || p.col === S ? '#CDB4B8' : '#B78D9C'); g.fillRect(-w, -h, w * 2, h * 2);
   if (!sml) shade(g, w, h, p.col === K ? .2 : .42, .1);
@@ -133,13 +135,13 @@ const winRow = n => (g, w, h) => { const q = w / n; for (let i = 0; i < n; i++) 
 const pane = (g, w, h) => glass(g, 0, 0, w, h, 0);
 const portD = (g, w) => { disc(g, '#8E8790', 0, 0, w * .43); g.save(); g.beginPath(); g.arc(0, 0, w * .36, 0, TAU); g.clip(); glass(g, 0, 0, w, w, 0); g.restore(); };
 
-// ───────────────────────── 20 辆车 ─────────────────────────
-// mode：tint 剪影带颜色 / line 有分割线 / none 没有分割线；rot 要转方向；extra 多余零件个数
+// ───────────────────────── 20 vehicles ─────────────────────────
+// mode: tint coloured silhouette / line with dividing lines / none without; rot needs turning; extra spare parts
 const winAt = (x, y, w, h, r = 8) => g => { box(g, 'rgba(50,22,48,.3)', x, y, w + 7, h + 7, r + 3); glass(g, x, y, w, h, r); };
 const V = [
   { pal: usePal(0), id: 'beetle', name: '小汽车', say: '把红色小汽车拼起来吧！', kind: 'road', mode: 'tint', theme: 0, lamp: [178, -100], track: 'flat hill dots wall hill jump', parts: [
     sp(-40, [[-192, -52], [-191, -88], [-166, -126], [-118, -168], [-62, -208], [-6, -221], [50, -209], [94, -170], [118, -146], [156, -136], [184, -110], [193, -78], [192, -52]], R, { d: (g) => {
-      const py = 90.5; g.save(); g.translate(0, py); // 回到以车身底边为 0 的坐标
+      const py = 90.5; g.save(); g.translate(0, py); // back to coordinates with the body's bottom edge at 0
       const w = f => { g.beginPath(); f(); g.closePath(); }; const clipGlass = f => { g.save(); w(f); g.clip(); glass(g, 0, -140, 260, 92, 0); g.restore(); g.strokeStyle = '#E9D8BC'; g.lineWidth = 4; w(f); g.stroke(); };
       clipGlass(() => { g.moveTo(-98, -106); g.quadraticCurveTo(-76, -160, -12, -166); g.lineTo(-12, -106); }); clipGlass(() => { g.moveTo(4, -106); g.lineTo(4, -166); g.quadraticCurveTo(52, -164, 84, -106); });
       line(g, '#E9D8BC', 3.5, -170, -74, 178, -74); line(g, 'rgba(50,22,48,.36)', 2, -4, -104, -4, -16, 74, -16); line(g, 'rgba(50,22,48,.36)', 2, 88, -104, 80, -60); grip(22, -88, 26)(g); headlight(172, -66, 14)(g); box(g, '#F0A24A', -181, -58, 12, 18, 5); box(g, '#D8C7AB', 180, -14, 40, 12, 6); box(g, '#D8C7AB', -180, -14, 40, 12, 6); g.restore(); } }),
@@ -301,8 +303,8 @@ const V = [
 ]; usePal(0);
 const SHAPE_SAY = { rect: '长方形', circle: '圆形', semi: '半圆形', tri: '三角形', rtri: '三角形', quarter: '扇形', trap: '梯形', para: '斜斜的四边形', plus: '十字形', sp: '弯弯的这一块' };
 
-// ───────────────────────── 发明工坊的零件 ─────────────────────────
-// 轮子轮廓（半径 1 左右的点），物理和画面共用同一份轮廓，所以看到的就是跑出来的
+// ───────────────────────── Workshop parts ─────────────────────────
+// wheel outlines (points around radius 1), shared by physics and drawing, so what you see is what rolls
 const ring = (n, f) => Array.from({ length: n }, (_, i) => { const a = i / n * TAU; return f(a, i); });
 const polyPts = (n, per, rad, a0) => ring(n, (_, i) => i).flatMap(i => Array.from({ length: per }, (_, j) => { const a = a0 + i / n * TAU, b = a0 + (i + 1) / n * TAU, t = j / per; return [lerp(cos(a), cos(b), t) * rad, lerp(sin(a), sin(b), t) * rad]; }));
 const WHEELS = {
@@ -321,7 +323,7 @@ function wheelPart(t, x, y, col) {
     disc(g, W0, 0, 0, r * .36); pie(g, K, 0, 0, r * .36, 0, PI / 2); pie(g, K, 0, 0, r * .36, PI, PI * 1.5); disc(g, W0, 0, 0, r * .1);
   } });
 }
-// 车身：M 是主色
+// bodies: M is the main colour
 const BODIES = {
   bug: { parts: M => [{ ...V[0].parts[0], col: M, m: 1, y: V[0].parts[0].y }] },
   house: { parts: M => [mk('rect', -90, -286, 32, 70, K), mk('rect', -90, -322, 44, 12, W0, { c: 4 }), mk('tri', 0, -270, 360, 110, M === R ? B : R, { d: g => { for (let y = -20; y < 60; y += 22) line(g, 'rgba(255,238,210,.16)', 3, -180, y, 180, y); } }), mk('rect', 0, -132, 300, 168, M, { m: 1, c: [0, 0, 10, 10], d: g => { winAt(70, -20, 82, 68, 8)(g); box(g, W0, 70, -20, 5, 68); box(g, W0, 70, -20, 82, 5); box(g, 'rgba(50,22,48,.3)', -74, 30, 72, 112, [36, 36, 0, 0]); box(g, W0, -74, 32, 62, 106, [31, 31, 0, 0]); winAt(-74, 6, 32, 32, 16)(g); grip(-56, 46, 10)(g); } })] },
@@ -332,7 +334,7 @@ const BODIES = {
   jet: { parts: M => [sp(-186, [[-190, -190], [-196, -258], [-160, -258], [-90, -190]], M === R ? B : R), sp(-84, [[-184, -120], [-170, -168], [-110, -190], [40, -192], [130, -180], [190, -152], [218, -124], [221, -104]], M, { m: 1, d: (g, w) => box(g, W0, 0, 16, w, 9) }), sp(-146, [[44, -150], [50, -188], [70, -198], [116, -188], [160, -158], [166, -148]], S, { d: (g, w, h) => glass(g, 0, 0, w, h, 0) }), mk('trap', -194, -132, 74, 36, K, { r: -90 }), mk('para', -40, -98, 170, 40, Y, { a: 70 })] },
   choo: { fx: [['smoke', 120, -262]], parts: M => [mk('trap', 120, -222, 60, 72, K, { fy: -1, d: g => box(g, Y, 0, 30, 80, 7) }), mk('semi', 40, -200, 70, 40, Y), mk('rect', 60, -130, 230, 104, M, { m: 1, c: [0, 26, 26, 0], d: (g, w, h) => { for (const x of [-60, 20]) box(g, W0, x, 0, 6, h); headlight(96, -12, 13)(g); } }), mk('rect', -104, -164, 130, 174, M === R ? B : R, { d: g => { winAt(10, -34, 74, 60, 10)(g); box(g, Y, 0, 20, 130, 5); } }), mk('rect', -104, -258, 164, 16, K, { c: 8 })] },
 };
-// 装饰，画在 0,0 附近约 80 单位大；t 动画秒，on 正在踩油门。静态部分走精灵，只有会动的每帧画
+// decorations, drawn around 0,0 about 80 units wide; t seconds, on while accelerating. Static parts are sprites, only moving parts are drawn each frame
 const dspr = (g, id, q, w, h, f) => { const k = (dspr.c ||= {})[id] ||= sprite(w, h, 2, g => { f(g); g.globalCompositeOperation = 'source-atop'; g.fillStyle = lin(g, -w * .2, -h / 2, w * .2, h / 2, 'rgba(255,226,180,.3)', 'rgba(255,226,180,0)', 'rgba(70,30,66,.3)'); g.fillRect(-w, -h, w * 2, h * 2); g.globalAlpha = .4; g.drawImage(stip, -w / 2, -h / 2, w, h); }); blit(g, k); };
 const DECOS = {
   boost: { dx: -190, dy: -120, say: '火箭推进器，冲呀！', draw(g, t, on) { if (on) { const f = 1 + .2 * sin(t * 40); for (const [c, w, l] of [['#E9773F', 19, 66], ['#F6C35B', 12, 42], ['#FFF3D6', 6, 22]]) { g.fillStyle = c; g.beginPath(); g.moveTo(-30, -w); g.quadraticCurveTo(-30 - l * f * .5, -w * .9, -30 - l * f, 0); g.quadraticCurveTo(-30 - l * f * .5, w * .9, -30, w); g.fill(); } } dspr(g, 'boost', 1, 120, 70, g => { poly(g, K, -16, -12, -34, -21, -34, 21, -16, 12); box(g, W0, 8, 0, 54, 34); box(g, R, -8, 0, 7, 34); g.fillStyle = R; g.beginPath(); g.moveTo(34, -17); g.quadraticCurveTo(56, -10, 58, 0); g.quadraticCurveTo(56, 10, 34, 17); g.fill(); }); } },
@@ -357,7 +359,7 @@ function carFrom(cfg) {
   return finish({ id: 'mine', kind: 'road', fx: b.fx, parts, deco: (cfg.deco || []).filter(d => DECOS[d.t]), keepY: 1 });
 }
 
-// 算包围盒，把最低点挪到 0
+// compute bounds and move the lowest point to 0
 function partBox(p) { const a = p.r * PI / 180, c = abs(cos(a)), s = abs(sin(a)); return [(p.w * c + p.h * s) / 2, (p.w * s + p.h * c) / 2]; }
 function finish(v) {
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -370,22 +372,22 @@ function finish(v) {
 }
 V.forEach(finish);
 
-// ───────────────────────── 整车绘制（带离屏缓存） ─────────────────────────
+// ───────────────────────── Whole-car drawing (with offscreen cache) ─────────────────────────
 const DPR = () => min(window.devicePixelRatio || 1, 2);
 const Q = q => Math.ceil(q * 8) / 8;
-function sprite(bw, bh, q, draw) { // bw/bh 单位尺寸，q 每单位像素
+function sprite(bw, bh, q, draw) { // bw/bh size in units, q pixels per unit
   const c = cvsOf(bw * q, bh * q), g = c.getContext('2d'); g.scale(q, q); g.translate(bw / 2, bh / 2); draw(g); c.bw = bw; c.bh = bh; return c;
 }
 const blit = (g, s, x = 0, y = 0) => g.drawImage(s, x - s.bw / 2, y - s.bh / 2, s.bw, s.bh);
 const isLive = p => p.wh || p.rotor || p.tail;
 const place = (g, p) => { g.translate(p.x, p.y); g.rotate(p.r * PI / 180); };
-// 只画影子：把图形放到画布外，靠 shadowOffset 把影子投回来
+// shadow only: draw the shape off canvas and cast it back with shadowOffset
 function onlyShadow(g, q, blur, col, dx, dy, draw) { g.save(); const far = 6000; g.shadowColor = col; g.shadowBlur = blur * q; g.shadowOffsetX = far * q + dx * q; g.shadowOffsetY = dy * q; g.translate(-far, 0); draw(g); g.restore(); }
 function chassis(v, q) {
   q = Q(q); if (v._c && v._q === q) return v._c; v._q = q;
   return v._c = sprite(v.bw + 24, v.bh + 60, q, g => {
     g.translate(-v.cx, v.bh / 2);
-    for (const p of v.parts) if (!isLive(p)) { // 每层零件在下面一层上落一点影子，像叠起来的卡纸
+    for (const p of v.parts) if (!isLive(p)) { // each layer casts a little shadow on the one below, like stacked card
       g.globalCompositeOperation = 'source-atop'; onlyShadow(g, q, 9, 'rgba(58,24,56,.5)', 4, 6, g => { place(g, p); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = '#000'; g.fill(); });
       g.globalCompositeOperation = 'source-over'; g.save(); place(g, p); drawPart(g, p); g.restore();
     }
@@ -394,7 +396,7 @@ function chassis(v, q) {
 }
 function partSprite(p, q) { q = Q(q); if (p._s && p._q === q) return p._s; p._q = q; const m = p.k === 'wheel' ? 1.25 : 1; return p._s = sprite(p.w * m + 6, p.h * m + 6, q, g => drawPart(g, p)); }
 function partShadow(p, q) { q = Q(q / 2); if (p._sh && p._shq === q) return p._sh; p._shq = q; return p._sh = sprite(p.w * 1.1 + 60, p.h * 1.1 + 60, q, g => onlyShadow(g, q, 14, al(PLUM, 1), 0, 0, g => { if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = '#000'; g.fill(); })); }
-const tyreLight = {}; // 圆轮不跟着转的光
+const tyreLight = {}; // light that does not turn with a round wheel
 function wheelLight(g, r) {
   const s = tyreLight.s ||= sprite(204, 204, 1.6, g => {
     g.beginPath(); g.arc(0, 0, 100, 0, TAU); g.clip(); g.fillStyle = lin(g, -60, -90, 60, 90, 'rgba(70,34,66,0)', 'rgba(70,34,66,.04)', 'rgba(56,22,56,.46)'); g.fillRect(-100, -100, 200, 200); shade(g, 200, 200, .4, .3);
@@ -402,16 +404,16 @@ function wheelLight(g, r) {
   });
   const k = r / 100 * 102; g.drawImage(s, -k, -k, k * 2, k * 2);
 }
-// 画一个零件的精灵；round 轮子补上静止的光
+// sprite for one part; round wheels get their fixed light
 function spr(g, p, q, a = 0) { g.save(); g.rotate(a); blit(g, partSprite(p, q)); g.restore(); if (p.wh && p.k === 'circle') wheelLight(g, p.w / 2); }
-// 整车剪影（影子用）
+// whole-car silhouette (for shadows)
 function silh(v, col = PLUM, q = .5) { if (v._sil && v._silc === col) return v._sil; v._silc = col; return v._sil = sprite(v.bw + 24, v.bh + 60, q, g => { g.translate(-v.cx, v.bh / 2); for (const p of v.parts) { g.save(); place(g, p); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = col; g.fill(); g.restore(); } }); }
-// 长影子：剪影沿光的方向拖出去再淡掉。返回单位坐标精灵，原点同 silh
+// Long shadow: drag the silhouette along the light and fade it. Returns a sprite in unit coordinates, same origin as silh
 function longShadow(v, len = .42, col = PLUM, only) {
   const L = len * v.bh + 40, bw = v.bw + 24 + L * 2.4, bh = v.bh + 60 + L * 2; const one = sprite(bw, bh, .5, g => { g.translate(-v.cx, v.bh / 2); const lay = sprite(bw, bh, .5, g => { g.translate(-v.cx, v.bh / 2); for (const p of v.parts) if (!only || only(p)) { g.save(); place(g, p); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); g.fillStyle = col; g.fill(); g.restore(); } }); g.translate(v.cx, -v.bh / 2); for (let i = L; i >= 0; i -= 2) { g.globalAlpha = 1; blit(g, lay, i, i * .8); } g.globalCompositeOperation = 'destination-in'; g.fillStyle = lin(g, -v.bw * .2, -v.bh * .3, v.bw * .2 + L, v.bh * .3 + L * .8, 'rgba(0,0,0,1)', 'rgba(0,0,0,.8)', 'rgba(0,0,0,.16)'); g.fillRect(-bw, -bh, bw * 2, bh * 2); });
   return one;
 }
-// st：{q 像素比例, t, gas, wheels:[{e,phi}]}
+// st: {q pixel ratio, t, gas, wheels:[{e,phi}]}
 function drawCar(g, v, st = {}) {
   const q = st.q || 1, t = st.t || 0, c = chassis(v, q);
   if (v.flame && st.gas) for (const [x, y, s] of v.flame) { const f = s * (1 + .14 * sin(t * 47 + x)); g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = rad(g, x, y + 40 * f, 2, 110 * f, 'rgba(255,190,110,.55)', 'rgba(255,120,60,.12)', 'rgba(255,90,40,0)'); g.fillRect(x - 120, y - 80, 240, 300); g.restore(); const fl = (c, w, h) => { g.fillStyle = c; g.beginPath(); g.moveTo(x - w * s, y - 6); g.quadraticCurveTo(x - w * s * .9, y + h * f * .5, x, y + h * f); g.quadraticCurveTo(x + w * s * .9, y + h * f * .5, x + w * s, y - 6); g.fill(); }; fl('#E9773F', 32, 150); fl('#F6C35B', 21, 100); fl('#FFF3D6', 11, 54); }
@@ -424,38 +426,20 @@ function drawCar(g, v, st = {}) {
   for (const d of v.deco || []) { g.save(); g.translate(d.x, d.y); const D = DECOS[d.t]; if (!d._s || d._sq !== Q(q)) { } D.draw(g, t + d.x, st.gas); g.restore(); }
 }
 
-// ───────────────────────── 全局状态、声音 ─────────────────────────
+// ───────────────────────── Global state and sound ─────────────────────────
 const cvs = document.getElementById('c'); let g, W = 0, H = 0, T = 0, scene = null, sceneName = '', wipe = null;
 const save = Kit.store.get('factory.save') || {}; save.stars ||= {}; save.cars ||= [];
 const persist = () => Kit.store.set('factory.save', save);
 let lastSay = '', lastSayT = -99, duck = 0;
 function say(s, force) { if (!force && s === lastSay && T - lastSayT < 9) return; lastSay = s; lastSayT = T; duck = T + .5 + s.length * .22; Kit.say(s); }
 
-const BPM = 106, SPB = 60 / BPM; let beat = 0, nextStep = 0, stepT = 0, music = null, mood = 'factory';
+const BPM = 106, SPB = 60 / BPM; let beat = 0, nextStep = 0, stepT = 0, mood = 'factory';
 const mf = n => 440 * 2 ** ((n - 69) / 12);
-function mnote(n, delay, d, v, type = 'triangle') {
-  const c = Kit.ctx; if (!c || c.state !== 'running') return;
-  if (!music) { music = c.createGain(); music.gain.value = .5; music.connect(Kit.out); }
-  const s = c.currentTime + max(0, delay), o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.value = mf(n);
-  a.gain.setValueAtTime(.0001, s); a.gain.exponentialRampToValueAtTime(v, s + .008); a.gain.exponentialRampToValueAtTime(.0001, s + d);
-  o.connect(a).connect(music); o.start(s); o.stop(s + d + .03);
-}
-const CH = [[48, 64, 67, 72], [45, 64, 69, 72], [41, 65, 69, 72], [43, 62, 67, 71]];
-const MEL = '72..76.79.76.72.. 69..72.76.72.69.. 77.76.72.69.72... 74.71.67.71.74... 79..76.72.76.79.. 76..72.69.72.76.. 81.79.77.72.77... 79.77.74.71.72...'.split(' ').map(s => { const o = []; for (let i = 0; i < s.length;) { if (s[i] === '.') { i++; if (o._j) { o._j = 0; continue; } o.push(0); } else { o.push(+s.slice(i, i + 2)); i += 2; } } while (o.length < 16) o.push(0); return o; });
-function musicStep(i, dl) {
-  const bar = floor(i / 16) % 8, s = i % 16, c = CH[bar % 4], run = mood === 'drive';
-  if (s === 0 || s === 6 || s === 8 || (run && s === 14)) mnote(c[0] - (s === 6 ? -7 : 0), dl, .32, .2, 'sine');
-  if (s % 4 === 2) mnote(c[1 + (s >> 2) % 3], dl, .14, .055);
-  if (run && s % 4 === 0) mnote(c[1 + (s >> 2) % 3] + 12, dl, .1, .03);
-  if (mood !== 'drive' || floor(i / 128) % 2) { const m = MEL[bar][s]; if (m) mnote(m, dl, .3, .06, 'triangle'), mnote(m + 12, dl, .12, .018, 'sine'); }
-  if (s === 4 || s === 12) mnote(96, dl, .05, .03, 'square');
-  if (s % 8 === 7) mnote(103, dl, .03, .014, 'square');
-}
 function tickMusic() {
   beat = T / SPB; const q = SPB / 4;
   if (stepT < T - .2) { stepT = T; }
-  while (stepT < T + .12) { if (sceneName) musicStep(nextStep, stepT - T); nextStep++; stepT += q; }
-  if (music && Kit.ctx) music.gain.setTargetAtTime(T < duck ? .2 : .5, Kit.ctx.currentTime, .15);
+  while (stepT < T + .12) { nextStep++; stepT += q; }
+  if (sceneName && !tickMusic.on) { tickMusic.on = 1; Kit.music('factory'); }
 }
 const pulse = (off = 0) => { const p = (beat + off) % 1; return Math.exp(-p * 5); };
 const Z = {
@@ -468,15 +452,14 @@ const Z = {
   puff() { Kit.noise({ d: .16, v: .1, freq: 500 }); }, ratchet() { for (let i = 0; i < 6; i++) Kit.tone({ freq: 900 + i * 60, d: .025, v: .08, t: i * .05, type: 'square' }); },
   whistle() { for (const f of [587, 740, 880]) { Kit.tone({ freq: f, d: .28, v: .09, type: 'triangle' }); Kit.tone({ freq: f, d: .7, v: .09, t: .36, type: 'triangle' }); } },
   siren() { for (let i = 0; i < 3; i++) { Kit.tone({ freq: 660, d: .2, v: .1, t: i * .44, type: 'triangle' }); Kit.tone({ freq: 494, d: .2, v: .1, t: .22 + i * .44, type: 'triangle' }); } },
-  cow() { Kit.tone({ freq: 170, to: 125, d: .75, v: .13, type: 'sawtooth', a: .08 }); }, sheep() { for (let i = 0; i < 5; i++) Kit.tone({ freq: 420 - i * 12, d: .06, v: .1, t: i * .085, type: 'sawtooth' }); },
-  duck() { for (const t of [0, .17]) Kit.tone({ freq: 520, to: 330, d: .1, v: .13, t, type: 'sawtooth' }); }, cat() { Kit.tone({ freq: 560, to: 940, d: .18, v: .12, type: 'triangle' }); Kit.tone({ freq: 940, to: 520, d: .3, v: .12, t: .18, type: 'triangle' }); },
-  bird() { for (let i = 0; i < 4; i++) Kit.tone({ freq: 1700 + (i % 2) * 500, to: 2300, d: .06, v: .08, t: i * .09 }); }, dot(i) { const n = MELS[tuneI][i % MELS[tuneI].length] + 12; Kit.tone({ freq: mf(n), d: .35, v: .2, type: 'triangle' }); Kit.tone({ freq: mf(n + 12), d: .25, v: .06 }); },
+  cow() { Kit.cry('cow'); }, sheep() { Kit.cry('sheep'); }, duck() { Kit.cry('duck'); }, cat() { Kit.cry('cat'); },
+  bird() { Kit.cry('bird'); }, dot(i) { const n = MELS[tuneI][i % MELS[tuneI].length] + 12; Kit.tone({ freq: mf(n), d: .35, v: .2, type: 'triangle' }); Kit.tone({ freq: mf(n + 12), d: .25, v: .06 }); },
 };
 const hornOf = v => { if (v.kind === 'rail') Z.whistle(); else if (v.siren) Z.siren(); else if (v.kind === 'road') Kit.sfx.horn(); else Kit.sfx.whoosh(); };
 const MELS = ['60 60 67 67 69 69 67 65 65 64 64 62 62 60 67 67 65 65 64 64 62 67 67 65 65 64 64 62', '60 62 64 60 60 62 64 60 64 65 67 64 65 67 67 69 67 65 64 60 67 69 67 65 64 60 60 55 60 60 55 60', '64 64 65 67 67 65 64 62 60 60 62 64 64 62 62 64 64 65 67 67 65 64 62 60 60 62 64 62 60 60', '64 64 64 64 64 64 64 67 60 62 64 65 65 65 65 65 64 64 64 64 62 62 64 62 67'].map(s => s.split(' ').map(Number));
 let tuneI = 0;
 
-// 柔和的引擎声：两个三角波过低通
+// soft engine: two triangle waves through a low-pass
 let eng = null;
 function engine(on, sp = 0, gas = 0, kind = 'road') {
   const c = Kit.ctx; if (!on) { if (eng) { const e = eng; eng = null; e.g.gain.setTargetAtTime(0, e.c.currentTime, .08); setTimeout(() => { try { e.o.stop(); e.o2.stop(); } catch {} }, 500); } return; }
@@ -486,7 +469,7 @@ function engine(on, sp = 0, gas = 0, kind = 'road') {
   eng.o.frequency.setTargetAtTime(fr, n, .06); eng.o2.frequency.setTargetAtTime(fr * 1.51, n, .06); eng.g.gain.setTargetAtTime(.035 + gas * .05 + min(.03, sp * .0001), n, .08);
 }
 
-// ───────────────────────── 粒子 ─────────────────────────
+// ───────────────────────── Particles ─────────────────────────
 let parts = [];
 function spark(x, y, o = {}) { if (parts.length > 260) return; parts.push({ x, y, vx: 0, vy: 0, g: 900, r: 6, c: Y, k: 0, a: 0, va: 0, l: .6, m: .6, ...o }); }
 function burst(x, y, n, o = {}) { const { sp = 260, cols = [Y, P, W0], up = 80, ...q } = o; for (let i = 0; i < n; i++) { const a = random() * TAU, s = sp * (.35 + random()); const l = .35 + random() * .45; spark(x, y, { vx: cos(a) * s, vy: sin(a) * s - up, r: 1.6 + random() * 3.6, c: pick(cols), k: i % 3, va: random() * 14 - 7, l, m: l, ...q }); } }
@@ -495,7 +478,7 @@ function tickParts(dt) { let j = 0; for (let i = 0; i < parts.length; i++) { con
 const softs = {}; const soft = c => softs[c] ||= (() => { const s = cvsOf(128, 128), g = s.getContext('2d'); g.fillStyle = rad(g, 64, 64, 4, 64, al(c, .95), al(c, .8), al(c, .3), al(c, 0)); g.fillRect(0, 0, 128, 128); return s; })();
 function drawParts(g) { for (const p of parts) { const f = min(1, p.l / p.m * 2); if (p.grow) { g.globalAlpha = f * .7; g.drawImage(soft(p.c), p.x - p.r * 1.4, p.y - p.r * 1.4, p.r * 2.8, p.r * 2.8); g.globalAlpha = 1; continue; } const r = p.r * f; if (p.k === 0) disc(g, p.c, p.x, p.y, r); else { g.save(); g.translate(p.x, p.y); g.rotate(p.a); p.k === 1 ? box(g, p.c, 0, 0, r * 1.8, r * 1.8) : poly(g, p.c, 0, -r * 1.2, r * 1.1, r, -r * 1.1, r); g.restore(); } } }
 
-// ───────────────────────── 通用界面：半透明的纸圆片 + 细线图标 ─────────────────────────
+// ───────────────────────── Shared interface: translucent paper discs and thin line icons ─────────────────────────
 let btns = [];
 const btn = (id, x, y, r, col, icon, on) => ({ id, x, y, r, col, icon, on, p: 0 });
 function hitBtn(x, y) { return btns.find(b => !b.off && hypot(x - b.x, y - b.y) < max(b.r + 8, 44)); }
@@ -520,7 +503,7 @@ const ICON = {
   deco(g, r) { g.beginPath(); for (let i = 0; i < 10; i++) { const a = -PI / 2 + i * PI / 5, q = r * (i % 2 ? .21 : .44); g.lineTo(cos(a) * q, sin(a) * q); } g.closePath(); g.stroke(); },
   paint(g, r) { g.beginPath(); g.moveTo(0, -r * .44); g.bezierCurveTo(r * .12, -r * .2, r * .3, -r * .02, r * .3, r * .14); g.arc(0, r * .14, r * .3, 0, PI); g.bezierCurveTo(-r * .3, -r * .02, -r * .12, -r * .2, 0, -r * .44); g.stroke(); arc(g, 0, r * .14, r * .16, PI * .6, PI); },
 };
-// 示范小手，指尖在 0,0
+// demo hand, fingertip at 0,0
 const handS = () => handS.s ||= sprite(240, 300, 2, g => { const sh = g => { g.translate(0, -90); g.fillStyle = '#FFF8EA'; g.beginPath(); g.moveTo(-13, 12); g.arc(0, 12, 13, PI, TAU); g.lineTo(13, 58); g.bezierCurveTo(16, 50, 34, 50, 35, 62); g.bezierCurveTo(38, 54, 55, 56, 55, 68); g.bezierCurveTo(58, 62, 73, 65, 73, 78); g.lineTo(73, 104); g.bezierCurveTo(73, 130, 58, 142, 36, 142); g.bezierCurveTo(12, 142, 2, 134, -10, 118); g.lineTo(-38, 84); g.bezierCurveTo(-44, 74, -32, 66, -24, 73); g.lineTo(-13, 82); g.closePath(); g.fill(); }; onlyShadow(g, 2, 14, al(PLUM, .55), 10, 14, sh); g.save(); sh(g); g.clip(); g.fillStyle = lin(g, -40, 0, 70, 150, 'rgba(200,150,140,0)', 'rgba(200,150,140,.06)', 'rgba(170,110,120,.34)'); g.fillRect(-60, 0, 160, 160); g.restore(); g.save(); g.translate(0, -90); g.strokeStyle = 'rgba(120,70,90,.35)'; g.lineWidth = 2.4; g.lineCap = 'round'; st(g, 35, 64, 35, 82); st(g, 55, 70, 55, 85); g.restore(); });
 function hand(g, x, y, press = 0, a = 1) {
   g.save(); g.globalAlpha = a; g.translate(x, y); if (press) { g.strokeStyle = 'rgba(255,248,232,.9)'; g.lineWidth = 3; g.beginPath(); g.arc(0, 4, 26 + press * 8, 0, TAU); g.stroke(); g.fillStyle = 'rgba(255,248,232,.25)'; g.fill(); }
@@ -533,14 +516,14 @@ function gear(g, x, y, r, n, a, c) {
 }
 function gsh(n, c, s) { return gears['s' + n] ||= sprite(230, 230, .6, g => { blit(g, s); g.globalCompositeOperation = 'source-in'; g.fillStyle = PLUM; g.fillRect(-200, -200, 400, 400); }); }
 function layer(w, h, draw) { const r = DPR(), c = document.createElement('canvas'); c.width = w * r; c.height = h * r; const q = c.getContext('2d'); q.scale(r, r); draw(q); return c; }
-// 墙面：一个色相的渐变 + 斜射进来的窗光
+// wall: a gradient of one hue plus slanting window light
 function wall(g, c, o = {}) {
   g.fillStyle = lin(g, 0, 0, W * .5, H, mix(c, '#FFF1D8', .3), c, mix(c, '#6B4560', .3)); g.fillRect(0, 0, W, H); g.save(); g.translate(W / 2, H / 2); shade(g, W, H, .2, .1); g.restore();
   if (o.win !== 0) { const n = min(W, H), x0 = W * (o.wx ?? .1), y0 = -n * .1; g.save(); g.transform(1, .28, -.62, 1, x0, y0); const pw = n * .3, ph = n * .46; for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) { g.fillStyle = lin(g, 0, 0, 0, n, 'rgba(255,236,196,.42)', 'rgba(255,226,180,.1)'); const x = i * (pw + n * .035) + n * .3, y = j * (ph + n * .035); g.beginPath(); g.roundRect(x, y, pw, ph, 2); g.fill(); } g.restore(); }
 }
 const flat = (g, c, x, y, r, a = .3) => { g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.clip(); g.fillStyle = lin(g, x - r * .4, y - r, x + r * .4, y + r, mix(c, '#FFE9C4', .28), c, mix(c, PLUM, .24)); g.fillRect(x - r, y - r, r * 2, r * 2); g.translate(x, y); shade(g, r * 2, r * 2, a, .25); g.restore(); };
 
-// 换场：一张纸扫过去
+// transition: a sheet of paper sweeps across
 function go(name, arg) { if (wipe) return; wipe = { t: 0, name, arg, done: 0 }; Kit.sfx.whoosh(); }
 function setScene(name, arg) { engine(false); parts = []; btns = []; sceneName = name; scene = SCENES[name](arg); mood = name === 'drive' ? 'drive' : 'factory'; scene.layout(); atmos(); }
 function drawWipe(g, dt) {
@@ -548,7 +531,7 @@ function drawWipe(g, dt) {
   [[P, 0], [R, .05], [CREAM, .1]].forEach(([c, d]) => { const a = smooth(clamp((t - d) / .34, 0, 1)), b = smooth(clamp((t - .5 - (.1 - d)) / .36, 0, 1)), sl = H * .28, L = W + sl; const x1 = a * L, x0 = b * L; if (x1 > x0) poly(g, c, x0 - (b ? 0 : sl), 0, x1, 0, x1 - sl, H, x0 - sl, H); });
   if (t > 1) wipe = null;
 }
-// 盖在最上面的一层光：油墨飞白、暗角、整屏色温
+// top layer of light: ink speckle, vignette, overall tint
 const grain = document.getElementById('grain');
 function atmos() {
   if (!scene) return; grain.width = W; grain.height = H; grain.style.width = W + 'px'; grain.style.height = H + 'px'; const g = grain.getContext('2d'), c = scene.cast || ['rgba(255,214,150,.13)', 'rgba(76,38,78,.2)'], n = hypot(W, H);
@@ -556,12 +539,12 @@ function atmos() {
 }
 
 const SCENES = {};
-// 窗外植物投进来的影子（静态，画进背景）
+// shadow of a plant outside the window (static, baked into the background)
 function foliage(g, x, y, k, a = .16, seed = 3) {
   const lay = cvsOf(700, 700), q = lay.getContext('2d'); onlyShadow(q, 1, 10, al(PLUM, 1), 0, 0, q => { for (let b = 0; b < 4; b++) { q.save(); q.translate(-10, 20 + b * 40); q.rotate(.12 + b * .3 + hash(seed + b) * .12); line(q, '#000', 4, 0, 0, 560 - b * 50, 0); for (let i = 0; i < 12; i++) { const px = 60 + i * (40 - b * 3), l = (150 - i * 6) * (1 - b * .1); for (const s of [-1, 1]) { q.save(); q.translate(px, 0); q.rotate(s * (.75 - i * .025)); q.beginPath(); q.moveTo(0, 0); q.quadraticCurveTo(l * .5, -15, l, 0); q.quadraticCurveTo(l * .5, 15, 0, 0); q.fill(); q.restore(); } } q.restore(); } });
   g.save(); g.globalAlpha = a; g.drawImage(lay, x, y, 700 * k, 700 * k); g.restore();
 }
-// ───────────────────────── 开始画面 ─────────────────────────
+// ───────────────────────── Title ─────────────────────────
 SCENES.title = () => {
   let bg, cars = [V[0], V[4], V[8], V[3]].map((v, i) => ({ v, i })), kick = 0, hop = 0;
   const s = {
@@ -573,14 +556,14 @@ SCENES.title = () => {
         g.fillStyle = lin(g, 0, 0, W * .25, H, '#F3C79C', '#E8A58C', '#B97489', '#7E527A'); g.fillRect(0, 0, W, H); g.save(); g.translate(W / 2, H / 2); shade(g, W, H, .24, .1); g.restore();
         g.fillStyle = rad(g, s.cx, s.cy, s.R * .7, s.R * 2, 'rgba(255,226,170,.5)', 'rgba(255,200,150,.12)', 'rgba(255,200,150,0)'); g.fillRect(0, 0, W, H); 
         g.save(); g.beginPath(); g.arc(s.cx, s.cy, s.R, 0, TAU); g.clip(); g.fillStyle = lin(g, s.cx - s.R * .4, s.cy - s.R, s.cx + s.R * .3, s.cy + s.R, '#F0785A', '#DB5540', '#B53F48'); g.fillRect(0, 0, W, H); g.translate(s.cx, s.cy); shade(g, s.R * 2, s.R * 2, .5, .2); g.restore();
-        // 远近三层厂房，越远越融进天色
+        // three rows of factories, fading into the sky with distance
         const n = min(W, H), saw = (x, y, w, h, k, c) => { for (let i = 0; i < k; i++) { const q = w / k; g.fillStyle = c; g.beginPath(); g.moveTo(x + i * q, H); g.lineTo(x + i * q, y); g.lineTo(x + (i + 1) * q + .5, y + h); g.lineTo(x + (i + 1) * q + .5, H); g.fill(); } }, stackC = (x, y, w, c) => { poly(g, c, x - w * .4, y, x + w * .4, y, x + w * .55, H, x - w * .55, H); };
         const c1 = lin(g, 0, H * .4, 0, s.gy, '#D98F8B', '#C98592'), c2 = lin(g, 0, H * .5, 0, s.gy, '#A9607A', '#A06684'), c3 = lin(g, 0, H * .58, 0, s.gy, '#6E3F62', '#7B4C72');
         stackC(W * .36, H * .42, n * .05, c1); stackC(W * .43, H * .48, n * .05, c1); saw(W * .3, H * .6, n * .5, n * .07, 4, c1); saw(-10, H * .58, n * .4, n * .07, 3, c1);
         dome(g, c2, W * .1, s.gy, n * .17, n * .24); saw(W * .8, H * .57, n * .6, n * .09, 4, c2); stackC(W * .86, H * .36, n * .055, c2);
         for (let i = 0; i < 6; i++) { const x = W * .8 + n * .035 + i * n * .055; g.fillStyle = 'rgba(255,214,150,.75)'; g.fillRect(x, H * .7, n * .022, n * .035); }
         stackC(W * .9 + n * .05, H * .45, n * .06, c3); s.ch = [[W * .86, H * .36], [W * .9 + n * .05, H * .45]];
-        // 地台
+        // floor
         g.fillStyle = lin(g, 0, s.gy, 0, H, '#5E3A5C', '#3C2545'); g.fillRect(0, s.gy, W, H); g.fillStyle = 'rgba(255,206,160,.8)'; g.fillRect(0, s.gy, W, 3); g.fillStyle = lin(g, 0, s.gy + 3, 0, s.gy + 60, 'rgba(255,190,150,.22)', 'rgba(255,190,150,0)'); g.fillRect(0, s.gy + 3, W, 60);
         foliage(g, -n * .1, -n * .12, n / 820 * 1.05, .2);
       });
@@ -602,10 +585,10 @@ SCENES.title = () => {
     down(p) { if (hypot(p.x - s.cx - s.R * .72, p.y - s.cy + s.R * .66) < s.R * .42) { kick = 1; Z.ratchet(); return; } for (const c of cars) if (abs(p.x - c.x) < 150 && p.y > s.gy - 200 && p.y < s.gy + 20) { s.hop = c.i; hop = 1; hornOf(c.v); return; } for (const c of s.ch || []) if (hypot(p.x - c[0], p.y - c[1]) < 90) { for (let i = 0; i < 4; i++) puff(c[0], c[1], { r: 18, c: '#F3CDB4' }); Z.puff(); return; } Kit.sfx.tap(); burst(p.x, p.y, 8); },
   }; return s;
 };
-// 落在地面上的投影：剪影翻下来、斜着拉长
+// shadow on the ground: silhouette flipped, slanted and stretched
 function caster(g, v, x, y, k, a = 0, op = .4, col = '#2E1838') { if (op <= 0) return; const s = silh(v, col); g.save(); g.globalAlpha = op; g.translate(x, y - 4 * k); g.rotate(a); g.transform(1, 0, -.95, -.34, 0, 0); g.scale(k, k); blit(g, s, v.cx, -v.bh / 2); g.restore(); }
 
-// ───────────────────────── 选车海报墙 ─────────────────────────
+// ───────────────────────── Poster wall for choosing a car ─────────────────────────
 SCENES.menu = () => {
   let bg; const kick = {}; const s = {
     layout() {
@@ -615,7 +598,7 @@ SCENES.menu = () => {
       const next = s.cards.findIndex(c => !c.n); s.next = next; const by = H - bot / 2 - 2; s.inv = { x: W / 2 - (port ? 80 : 90), y: by, w: port ? 480 : 600, h: bot - 44 };
       btns = [btn('gallery', W / 2 + (port ? 240 : 292), by, 46, W0, 'frame', () => go('gallery')), btn('home', 54, 146, 42, W0, 'play', () => go('build', max(0, next)))]; btns[1].off = 1;
       s.mine = carFrom(save.cars.at(-1) || { body: 'burger', col: Y, pat: '', w: ['square', 'flower'], deco: [{ t: 'prop', x: 0, y: -316 }, { t: 'boost', x: -190, y: -110 }] });
-      const pad = cw * .5, thumb = (c, v) => { const q = min(cw * .74 / v.bw, ch * .52 / v.bh), dn = c.n > 0; return layer(cw + pad * 2, ch + pad * 2, g => { // 一张小海报
+      const pad = cw * .5, thumb = (c, v) => { const q = min(cw * .74 / v.bw, ch * .52 / v.bh), dn = c.n > 0; return layer(cw + pad * 2, ch + pad * 2, g => { // one small poster
         const w = cw, h = ch, x0 = pad, y0 = pad, gy = y0 + h * .73; onlyShadow(g, DPR(), 14, al(PLUM, .42), 7, 11, g => box(g, '#000', x0 + w / 2, y0 + h / 2, w, h, 5)); g.beginPath(); g.roundRect(x0, y0, w, h, 5); g.clip();
         g.fillStyle = lin(g, x0, y0, x0 + w * .4, y0 + h, mix(c.c, '#FFF6E4', .4), c.c, mix(c.c, PLUM, .16)); g.fillRect(x0, y0, w, h);
         const ac = SETS[v.pal].c[(c.i * 2 + v.pal) % 3], k = c.i % 4; g.save(); g.globalAlpha = dn ? .9 : .28; if (k === 0) flat(g, ac, x0 + w * .74, y0 + h * .34, h * .24, .4); if (k === 1) { g.fillStyle = lin(g, x0, y0, x0 + w * .5, y0 + h * .6, ac, mix(ac, c.c, .5)); poly(g, g.fillStyle, x0, y0, x0 + w * .46, y0, x0, y0 + h * .62); } if (k === 2) { g.fillStyle = lin(g, 0, y0, 0, y0 + h, ac, mix(ac, c.c, .6)); g.fillRect(x0 + w * .66, y0, w * .2, h * .73); } if (k === 3) { g.fillStyle = lin(g, x0, y0, x0 + w, y0 + h, mix(ac, '#FFE9C4', .3), ac); g.beginPath(); g.arc(x0 + w * .3, gy, h * .42, PI, TAU); g.fill(); } g.restore();
@@ -640,7 +623,7 @@ SCENES.menu = () => {
   }; return s;
 };
 
-// ───────────────────────── 拼车 ─────────────────────────
+// ───────────────────────── Assembly ─────────────────────────
 SCENES.build = lv => {
   const v = V[lv]; let bg, S0 = 1, items = [], idle = lv ? 0 : 5.2, placed = 0, done = 0, belt = 0, beltV = 0, gk = 0, chase = 0; const hold = new Map();
   const slots = v.parts.filter(p => !p.fix).map(p => ({ p, full: false, glow: 0 }));
@@ -653,7 +636,7 @@ SCENES.build = lv => {
   const freeSlot = it => slots.filter(q => !q.full && q.p.key === it.key);
   const covered = sl => { const i = v.parts.indexOf(sl.p); return v.parts.some((p, j) => j < i && !p.fix && abs(p.x - sl.p.x) < (p.bw + sl.p.bw) / 2 - 8 && abs(p.y - sl.p.y) < (p.bh + sl.p.bh) / 2 - 8 && slots.some(q => q.p === p && q.full && q.show)); };
   const arm = { x: 0, y: 0, tx: 0, ty: 0, busy: 0 };
-  function pack() { // 传送带上从左到右排，放不下的在右边等
+  function pack() { // laid out left to right on the belt, the rest wait on the right
     const list = items.filter(i => i.st !== 'done' && i.st !== 'snap'), room = W - (s.port ? 40 : 70); let w = 0; const vis = [];
     for (const it of list) { const tilt = it.rot % 180 !== 0, bw = tilt ? it.p.bh : it.p.bw, bh = tilt ? it.p.bw : it.p.bh; it.bs = min(S0, (s.bh - 92) / bh, (s.port ? 160 : 190) / bw); it.cw = max(92, bw * it.bs) + 40; if (w + it.cw > room && vis.length) break; w += it.cw; vis.push(it); }
     let x = (W - w) / 2; for (const it of items) it.vis = false; for (const it of vis) { it.vis = true; it.tx = x + it.cw / 2; it.ty = s.by + (s.bh - 40) / 2 - 2; x += it.cw; }
@@ -681,16 +664,16 @@ SCENES.build = lv => {
       const hue = s.hue = mix(SETS[v.pal].wall, ['#FFE2B8', '#C98F8A', '#8FA3B8'][lv % 3], [0, .16, .16][lv % 3]); items.forEach(i => { if (i.st === 'belt' && i.born) { i.x = W + 120 + random() * 60; i.y = s.by + s.bh * .4; } }); pack(); s.key = null;
       bg = layer(W, H, g => {
         wall(g, hue, { wx: port ? .1 : .16 }); const n = min(W, H), p = s.pan;
-        // 天轨
+        // overhead rail
         const ry = port ? 176 : 30; g.fillStyle = lin(g, 0, ry - 8, 0, ry + 8, mix(hue, W0, .3), mix(hue, PLUM, .42)); g.fillRect(port ? 0 : 112, ry - 6, port ? W : W - 224, 12); g.fillStyle = al(PLUM, .16); g.fillRect(port ? 0 : 118, ry + 10, port ? W : W - 224, 9);
-        // 两张纸，上面那张是图纸
+        // two sheets, the upper one is the blueprint
         g.save(); g.translate(W / 2, p.y + p.h / 2); g.rotate(-.012); onlyShadow(g, DPR(), 34, al(PLUM, .5), 22, 30, g => box(g, '#000', 0, 0, p.w, p.h, 4)); box(g, mix('#EBD9BC', hue, .25), 0, 0, p.w, p.h, 4); g.restore();
         g.save(); onlyShadow(g, DPR(), 8, al(PLUM, .35), 3, 4, g => box(g, '#000', W / 2, p.y + p.h / 2, p.w, p.h, 4)); g.beginPath(); g.roundRect(p.x, p.y, p.w, p.h, 4); g.clip(); g.fillStyle = lin(g, p.x, p.y, p.x + p.w * .5, p.y + p.h, '#FCF4E3', '#F5E8D1', '#E6CFC0'); g.fillRect(p.x, p.y, p.w, p.h);
         const u = p.w / 24; for (let i = 1; i < 60; i++) { g.fillStyle = al(B, i % 4 ? .055 : .12); if (i < 24) g.fillRect(p.x + i * u, p.y, 1.2, p.h); if (i * u < p.h) g.fillRect(p.x, p.y + p.h - i * u, p.w, 1.2); }
         g.fillStyle = al(PLUM, .4); g.fillRect(p.x + u, s.oy, p.w - u * 2, 2); g.save(); g.translate(W / 2, p.y + p.h / 2); shade(g, p.w, p.h, .13, .3); g.restore();
         g.save(); g.beginPath(); g.rect(p.x, p.y, p.w, p.h); g.clip(); g.transform(1, .28, -.62, 1, p.x + p.w * .42, p.y - 60); for (let i = 0; i < 2; i++) { g.fillStyle = 'rgba(255,240,196,.5)'; g.fillRect(i * n * .32, 0, n * .29, n * 1.2); } g.restore(); g.restore();
         foliage(g, port ? -80 : -40, port ? 60 : -60, n / 820 * .82, .15, lv + 2);
-        // 传送带
+        // belt
         const by = s.by, dk = mix(hue, PLUM, .62); g.fillStyle = lin(g, 0, by - 26, 0, by, al(PLUM, 0), al(PLUM, .28)); g.fillRect(0, by - 26, W, 26); g.fillStyle = lin(g, 0, by, 0, by + s.bh - 46, mix(hue, '#FFE9C8', .5), mix(hue, '#FFE9C8', .14), mix(hue, PLUM, .2)); g.fillRect(0, by, W, s.bh); g.fillStyle = 'rgba(255,246,224,.75)'; g.fillRect(0, by, W, 2.5); g.save(); g.translate(W / 2, by + s.bh / 2); shade(g, W, s.bh, .26, .1); g.restore();
         g.fillStyle = lin(g, 0, H - 46, 0, H, dk, mix(dk, '#24122C', .5)); g.fillRect(0, H - 46, W, 46); g.fillStyle = 'rgba(255,226,190,.35)'; g.fillRect(0, H - 46, W, 2);
       });
@@ -704,10 +687,10 @@ SCENES.build = lv => {
       s.gears.forEach(([x, y, r, n], i) => gear(g, x, y, r, n, (i % 2 ? -1.3 : 1) * (s.ga + stepA), [mix(hue, PLUM, .3), '#E8D5B4', mix(hue, W0, .35)][i]));
       belt += beltV * dt; for (let x = -((belt % 64) + 64) % 64; x < W + 64; x += 64) { const y = H - 22; disc(g, 'rgba(255,226,190,.16)', x + 32, y, 13); g.save(); g.translate(x + 32, y); g.rotate(-belt / 13 + stepA); box(g, 'rgba(255,226,190,.4)', 0, 0, 18, 2.5); g.restore(); }
       g.fillStyle = al(PLUM, .1); for (let x = -((belt % 96) + 96) % 96; x < W + 96; x += 96) g.fillRect(x, s.by + 3, 2, s.bh - 49);
-      // 图纸上的车
+      // car on the blueprint
       const q = S0 * DPR(), none = v.mode === 'none'; const at = p => { g.translate(p.x, p.y); g.rotate(p.r * PI / 180); };
       if (done > 2) chase += dt * dt * 1500; const up = v.kind === 'rocket' ? chase : v.kind === 'fly' ? chase * .3 : 0, bounce = done ? abs(sin(min(1, done / .7) * PI * 2)) * (1 - min(1, done / .7)) * 26 : 0;
-      // 已装好部分的长影子 + 剪影（只有装上新零件时才重画）
+      // long shadow and silhouette of the fitted parts (redrawn only when a part is added)
       const key = slots.map(q => q.full && q.show ? 1 : 0).join('') + S0; if (s.key !== key) { s.key = key; s.long = longShadow(v, .3, '#6B3F62', p => p.fix || slots.some(q => q.p === p && q.full && q.show)); s.un = none ? deboss(v.bw + 24, v.bh + 60, max(1, S0), g => { g.translate(-v.cx, v.bh / 2); for (const sl of slots) if (!sl.p.on && !(sl.full && sl.show) && !covered(sl)) { g.save(); at2(g, sl.p); g.fill(); g.restore(); } }, '#D3B8A2') : null; }
       if (!done && s.un) { g.save(); g.translate(s.ox, s.oy); g.scale(S0, S0); blit(g, s.un, 0, -v.bh / 2); g.restore(); }
       if (chase < 40) { g.save(); g.globalAlpha = .34 * (1 - chase / 40); g.translate(s.ox + 5 + bounce * .5, s.oy + 6 + bounce * .4); g.scale(S0, S0); g.beginPath(); g.rect((s.pan.x - s.ox) / S0 - 6, -3000, s.pan.w / S0, 3000 + 38 / S0); g.clip(); blit(g, s.long, 0, -v.bh / 2); g.restore(); }
@@ -725,12 +708,12 @@ SCENES.build = lv => {
         }
       }
       g.restore();
-      // 机械臂
+      // robot arm
       if (arm.busy > 0) { arm.busy -= dt; if (arm.busy < .42 && arm.busy > .04 && random() < .8) burst(arm.tx, arm.ty + 16, 2, { sp: 320, cols: ['#FFF3D0', '#FFD27A', '#F39A55'], up: 120 }); } else if (!done) { const h = [...hold.values()][0]; arm.tx = h ? lerp(W / 2 + s.pan.w * (s.port ? .16 : .3), h.x, .25) : W / 2 + s.pan.w * (s.port ? .16 : .3) + sin(beat * PI / 2) * 9; arm.ty = s.pan.y + 48 - pulse() * 7; } else { arm.tx = W / 2 + s.pan.w * (s.port ? .16 : .3); arm.ty = s.pan.y + 50 - abs(sin(T * 9)) * 22; }
       const ak = 1 - Math.exp(-dt * (arm.busy > 0 ? 24 : 7)); arm.x += (arm.tx - arm.x) * ak; arm.y += (arm.ty - arm.y) * ak;
       drawArm(g, arm.x + (s.port ? 10 : 60), s.port ? 182 : 36, arm.x, arm.y, s.pan.h * (s.port ? .3 : .36), arm.busy > 0 && arm.busy < .42);
       drawParts(g);
-      // 零件
+      // parts
       beltV *= .8; for (const it of items) if (it.st === 'belt') {
         const k = 1 - Math.exp(-dt * 9), dx = (it.tx - it.x) * k; if (it.vis && abs(it.y - it.ty) < 30 && dx < -.1) beltV = max(beltV, min(600, -dx / max(dt, .001) * .8)); it.x += dx; it.y += (it.ty - it.y) * k; it.s += (it.bs - it.s) * k; if (abs(it.tx - it.x) < 4) it.born = 0;
       }
@@ -746,14 +729,14 @@ SCENES.build = lv => {
         if (f.moved > 12) { let near = null; for (const q of freeSlot(it)) if (hypot(it.x - sx(q.p), it.y - sy(q.p)) < 90) near = q; if (near && okRot(it)) { near.glow = max(near.glow, .06); if (hypot(it.x - sx(near.p), it.y - sy(near.p)) < 16) { snap(it, near); continue; } } if (it.miss > 1) for (const q of freeSlot(it)) q.glow = max(q.glow, .06); }
 drawItem(g, it, dt);
       }
-      // 示范小手
+      // demo hand
       if (!done && !hold.size && idle > 6) {
         const it = items.find(i => i.st === 'belt' && i.vis && !i.extra && !i.born), sl = it && freeSlot(it)[0];
         if (sl) { const c = (idle - 6) % 2.6, t = clamp((c - .5) / 1.2, 0, 1), a = min(1, c * 4, (2.6 - c) * 3); if (!okRot(it)) hand(g, it.x + 10, it.y + 6, c % .9 < .3 ? 1 : 0, a); else { const e = smooth(t), x = lerp(it.x, sx(sl.p), e), y = lerp(it.y, sy(sl.p), e); if (t > 0) { g.save(); g.globalAlpha = .55 * a; g.translate(x, y); g.rotate(it.p.r * PI / 180); { const k = lerp(it.bs, S0, e); g.scale(k, k); } spr(g, it.p, q); g.restore(); } sl.glow = max(sl.glow, .05); hand(g, x + 6, y + 14, t > 0 && t < 1 ? 1 : 0, a); } }
         if (!s.hinted && idle > 6.2) { s.hinted = 1; if (lv) say(it && !okRot(it) ? '点一点，零件会转哦！' : '把零件拖到图纸上！'); }
       } else if (idle < 5) s.hinted = 0;
       if (done) { done += dt; if (done > 2.9) go('drive', { lv }); }
-      // 进度小圆点
+      // progress dots
       const n = slots.length, gx = min(20, s.pan.w * .7 / n), y0 = s.pan.y + 22; for (let i = 0; i < n; i++) disc(g, i < placed ? R : al(PLUM, .16), W / 2 + (i - (n - 1) / 2) * gx, y0, 4.5);
       if (s.intro > 0) s.intro -= dt; else if (s.intro !== undefined) { s.intro = undefined; say(v.say); }
     },
@@ -785,12 +768,12 @@ drawItem(g, it, dt);
   }
   function finishBuild() {
     done = .001; for (const q of slots) q.glow = 0; items.filter(i => i.extra).forEach(i => { i.tx = -300; i.vis = false; }); save.stars[v.id] = max(save.stars[v.id] | 0, 1); persist();
-    setTimeout(() => { if (scene !== s) return; Kit.sfx.win(); Kit.confetti(W / 2, H * .3, { n: 60, colors: [R, Y, P, W0, S] }); say(v.name + (v.kind === 'fly' || v.kind === 'rocket' ? '造好啦！起飞！' : '造好啦！去试车！')); }, 350); setTimeout(() => scene === s && hornOf(v), 1500);
+    setTimeout(() => { if (scene !== s) return; Kit.sfx.win(); Kit.confetti(W / 2, H * .3, { n: 60, colors: [R, Y, P, W0, S] }); say(v.name + (v.kind === 'fly' || v.kind === 'rocket' ? '，造好啦！起飞！' : '，造好啦！去试车！')); }, 350); setTimeout(() => scene === s && hornOf(v), 1500);
   }
   return s;
 };
 const at2 = (g, p) => { g.translate(p.x, p.y); g.rotate(p.r * PI / 180); if (p.f < 0 || p.fy < 0) g.scale(p.f, p.fy); shapePath(g, p); };
-// 压进纸里的凹槽：填色 + 左上方向的内阴影 + 右下受光边
+// recess pressed into paper: fill, inner shadow at upper left, lit edge at lower right
 function deboss(bw, bh, q, draw, col) {
   const A = sprite(bw, bh, q, g => { g.fillStyle = col; draw(g); }), inv = sprite(bw + 80, bh + 80, q, g => { g.fillStyle = '#000'; g.fillRect(-bw, -bh, bw * 2, bh * 2); g.globalCompositeOperation = 'destination-out'; g.drawImage(A, -bw / 2, -bh / 2, bw, bh); });
   return sprite(bw, bh, q, g => { g.drawImage(A, -bw / 2, -bh / 2, bw, bh); g.globalCompositeOperation = 'source-atop'; onlyShadow(g, q, 9, 'rgba(88,40,70,.6)', 5, 7, g => blit(g, inv)); onlyShadow(g, q, 2, 'rgba(255,248,230,.9)', -1.4, -1.8, g => blit(g, inv)); });
@@ -804,7 +787,7 @@ function drawArm(g, bx, by, tx, ty, L, hot) {
   if (hot) { g.save(); g.globalCompositeOperation = 'lighter'; const r = 70 + random() * 40; g.fillStyle = rad(g, tx, ty + 26, 2, r, 'rgba(255,244,210,1)', 'rgba(255,190,100,.4)', 'rgba(255,150,80,0)'); g.fillRect(tx - r, ty + 26 - r, r * 2, r * 2); g.restore(); }
 }
 
-// ───────────────────────── 赛道 ─────────────────────────
+// ───────────────────────── Track ─────────────────────────
 const STEP = 8;
 class Track {
   constructor(seed = 1) { this.h = []; this.y = 0; this.e = []; this.dots = []; this.seed = seed; this.water = []; }
@@ -827,7 +810,7 @@ class Track {
     else if (k === 'tunnel') { this.add(760, () => 0); this.e.push({ k: 'tunnel', x: x + 130, w: 480, y: this.y }); this.row(x + 180, x + 580, 6); }
     else if (k === 'stairs') { this.add(260, t => -110 * smooth(t)); for (let i = 0; i < 5; i++) { this.add(72, () => 0); this.add(24, t => 22 * smooth(t)); } this.add(160, () => 0); }
     else if (k === 'gate') { this.add(420, () => 0); this.e.push({ k: 'gate', x: x + 220, y: this.y, hit: 0 }); }
-    // 路边的小动物和树
+    // roadside animals and trees
     const L = this.x - x; if (k !== 'tunnel') { const ax = x + (['flat', 'dots', 'hill', 'bumps', 'stairs'].includes(k) ? L * (.2 + hash(this.seed + 3) * .6) : 46); this.e.push({ k: 'pal', t: floor(hash(this.seed + 5) * 4), x: ax, y: this.at(ax), hop: 0 }); }
     return this;
   }
@@ -841,8 +824,8 @@ class Track {
   }
 }
 
-// 稳定的小车物理：底盘是一个刚体，轮子沿垂直方向带悬挂；
-// 轮子圆心的高度由“轮廓点贴住地面”算出来，所以方轮、三角轮真的会一颠一颠
+// Stable little car physics: the chassis is one rigid body, wheels have vertical suspension;
+// wheel height comes from resting the outline on the ground, so square and triangular wheels really bump along
 class Car {
   constructor(v, scale, x, track) {
     this.v = v; this.S = scale; this.tr = track; const ws = v.wheels.length ? v.wheels : v.parts.slice(0, 0);
@@ -854,13 +837,13 @@ class Car {
     this.y = this.ground(this.x) - rm - 4 + (this.w[0] ? -this.w[0].ly : 0); this.saws = track.e.filter(e => e.k === 'saw');
   }
   ground(x) { let y = this.tr.at(x); for (const s of this.saws || []) if (abs(x - s.x) < s.L) y = min(y, s.y + (x - s.x) * s.a); return y; }
-  // 轮子圆心最低能到哪
+  // how low the wheel centre can go
   rest(w, x, phi) {
     let m = 1e9; if (!w.T) { for (let i = -6; i <= 6; i++) { const a = i * PI / 13, dx = sin(a) * w.R, y = this.ground(x + dx) - cos(a) * w.R; if (y < m) m = y; } return m; }
     const c = cos(phi), s = sin(phi), P = w.T.pts; for (let i = 0; i < P.length; i++) { const px = P[i][0] * w.R, py = P[i][1] * w.R, dy = px * s + py * c; if (dy < 0) continue; const y = this.ground(x + px * c - py * s) - dy; if (y < m) m = y; } return m;
   }
   step(dt, ev) {
-    if (this.right > 0) { // 翻车：跳起来自己扶正
+    if (this.right > 0) { // upside down: hop and right itself
       this.right -= dt; const k = 1 - Math.exp(-dt * 9); this.a -= this.a * k; this.va = 0; this.vx *= .98; this.y += (this.rgy - this.y) * k; this.x += this.vx * dt; this.vy = 0; return;
     }
     const G = 1450, n = this.w.length, DROOP = 13, k = G / (n * DROOP), c = 2 * sqrt(n * k) * .52 / n, ca = cos(this.a), sa = sin(this.a); let fx = 0, fy = G * this.grav, tq = 0, on = 0;
@@ -881,18 +864,18 @@ class Car {
     }
     for (const w of this.w) if (w.on) w.pe = w.e;
     if (!on) { this.air += dt; const tg = clamp(atan2(this.vy, max(120, this.vx)) * .5, -.4, .5); tq += (-(this.a - tg) * 16 - this.va * 5) * this.I; if (this.gas) fx += 60; } else { if (this.air > .28) ev?.('land', this.air); this.air = 0; tq -= this.va * 2.2 * this.I; if (abs(this.a) > .75) tq -= (abs(this.a) - .75) * Math.sign(this.a) * 60 * this.I; }
-    // 车身碰地
+    // body touches ground
     let hits = 0; for (let i = 0; i < 6; i++) { const lx = i % 3 === 0 ? this.hl : i % 3 === 1 ? this.hr : (this.hl + this.hr) / 2, ly = i < 3 ? this.hb : this.ht, rx = lx * ca - ly * sa, ry = lx * sa + ly * ca, x = this.x + rx, pen = this.y + ry - this.tr.at(x); if (pen > 0) { hits++; const s = clamp((this.tr.at(x + 6) - this.tr.at(x - 6)) / 12, -1.2, 1.2), q = 1 / sqrt(1 + s * s), vn = (this.vx - this.va * ry) * s * q - (this.vy + this.va * rx) * q, F = clamp(pen * 700 - vn * 14, 0, 7000); fx += s * q * F; fy -= q * F; tq += rx * -q * F - ry * s * q * F; } }
     this.vx += fx * dt; this.vy += fy * dt; this.va += tq / this.I * dt; this.va = clamp(this.va, -7, 7); this.vx = clamp(this.vx, -160, 900); this.vy = clamp(this.vy, -1000, 1100);
     if (this.x < 140 && this.vx < 0) this.vx = 0; this.x += this.vx * dt; this.y += this.vy * dt; this.a += this.va * dt;
-    // 兜底：绝不穿到地下
+    // safety net: never go through the ground
     const gy = this.tr.at(this.x), low = gy - (-this.comy) * .45; if (this.y > low) { this.y = low; if (this.vy > 0) this.vy *= -.1; }
     if (abs(this.a) > 1.15 && (on || hits)) { this.flip += dt; if (this.flip > .45) { this.flip = 0; this.right = .7; this.a = ((this.a + PI) % TAU + TAU) % TAU - PI; this.rgy = gy + this.comy - 60; ev?.('flip'); } } else this.flip = 0;
     if (this.gas && this.vx < 26) this.stuck += dt; else this.stuck = max(0, this.stuck - dt * 2);
   }
 }
 
-// 每个主题先定天光和影子色，远景一层层往天光里化
+// each theme sets its sky light and shadow colour first; distance fades into the sky
 const mkTheme = (top, mid, bot, sun, land, ground, deep, o = {}) => ({ top, mid, bot, sun, far: mix(land, bot, .74), md: mix(land, bot, .46), near: mix(land, bot, .16), land, ground, deep, sh: mix(deep, '#1E0E2A', .4), lit: mix(bot, '#FFF6E0', .5), cast: ['rgba(255,214,150,.16)', 'rgba(76,30,84,.22)'], ...o });
 const THEMES = [
   mkTheme('#E79A7E', '#F3BE93', '#FBE3BC', '#FFF6DF', '#8E4E67', '#6B3E5E', '#3A2145'),
@@ -901,7 +884,7 @@ const THEMES = [
   mkTheme('#15193F', '#303A6E', '#7A6E9E', '#FCEFD2', '#2C2F63', '#2A3266', '#11143A', { night: 1, lit: '#B9B4E0', cast: ['rgba(160,150,240,.12)', 'rgba(12,10,46,.4)'] }),
   mkTheme('#A56A97', '#E09A9C', '#F9D3B8', '#FFF1DC', '#74466F', '#57365F', '#2C1B40', { cast: ['rgba(255,190,170,.16)', 'rgba(60,24,88,.24)'] }),
 ];
-// 静止的天空：渐变、太阳和光晕、星星、薄云
+// still sky: gradient, sun and halo, stars, thin clouds
 function skyLayer(th, s) {
   const n = min(W, H), R0 = n * .1, [ux, uy] = [[.7, .3], [.3, .24], [.6, .32], [.77, .22], [.36, .28]][THEMES.indexOf(th)], sx = W * ux, sy = H * uy; s.sun = [sx, sy, R0 * 1.5];
   return layer(W, H, g => {
@@ -913,7 +896,7 @@ function skyLayer(th, s) {
   });
 }
 const ridge = (x, k) => sin(x * .0021 + k * 5) * .5 + sin(x * .0052 + k * 9) * .28 + sin(x * .0123 + k * 2) * .1;
-// 一棵树、一座厂房：一半受光一半背光，颜色由层次给
+// one tree, one factory: half lit, half shaded, colour comes from the layer
 function prop(g, h, x, y, k, c, lit) {
   const d = mix(c, lit, .16); g.save(); g.translate(x, y); g.scale(k, k);
   if (h < .26) { box(g, c, 0, -20, 4, 44); disc(g, c, 0, -66, 30); g.fillStyle = d; g.beginPath(); g.arc(0, -66, 30, PI * .75, PI * 1.75); g.fill(); }
@@ -948,8 +931,8 @@ function drawStackBlock(g, b) {
 }
 const icoS = {}; const ico = (g, id, w, h, x, y, f, k = 1) => { const s = icoS[id] ||= sprite(w, h, 2, f); g.drawImage(s, x - w * k / 2, y - h * k / 2, w * k, h * k); };
 
-// ───────────────────────── 试车 ─────────────────────────
-// a：{lv} 关卡车；{cfg} 发明的车（无尽）
+// ───────────────────────── Test drive ─────────────────────────
+// a: {lv} level car; {cfg} invented car (endless)
 SCENES.drive = a => {
   const mine = !!a.cfg, v = mine ? carFrom(a.cfg) : V[a.lv], kind = v.kind, th = THEMES[mine ? floor(random() * 5) : v.theme]; tuneI = mine ? floor(random() * 4) : a.lv % 4;
   const sc = kind === 'rocket' ? 210 / v.bh : min(250 / v.bw, 190 / v.bh, .66); let got = 0, over = 0, idle = 0, z = 1, camx = 0, camy = 0, shake = 0, chuff = 0, clT = 0, engT = 0, flyT = 0, boo = 0, segs = 0; const gasP = new Set();
@@ -1002,7 +985,7 @@ SCENES.drive = a => {
       const midy = kind === 'rocket' ? car.y - v.bh * sc / 2 : car.y - 50;
       for (const d of tr.dots) if (d.on && abs(d.x - car.x) < (kind === 'rocket' ? 80 : v.bw * sc / 2 + 14) && abs(d.y - midy) < (kind === 'fly' ? 92 : kind === 'rocket' ? 90 : 120)) { d.on = 0; mel(); burst(d.x, d.y, 7, { sp: 200, cols: [Y, W0, R] }); }
       s.ents(dt); shake *= Math.exp(-dt * 8); s.sunK = max(0, (s.sunK || 0) - dt * .5);
-      // 相机
+      // camera
       const lead = kind === 'rocket' ? 0 : 130 + min(120, car.vx * .25); camx += (car.x + (W > H ? lead : lead * .5) - camx) * (s.cam ? 1 - Math.exp(-dt * 5) : 1); const ty = kind === 'rocket' ? min(-190, car.y - 150) : kind === 'fly' ? clamp(car.y * .75 - 60, -310, -90) : min(car.y, tr.at(car.x)) - 60; camy += (ty - camy) * (s.cam ? 1 - Math.exp(-dt * (kind === 'rocket' ? 6 : 4)) : 1); s.cam = 1;
       const ax = kind === 'rocket' ? .5 : .5, ay = kind === 'rocket' ? .56 : .56;
       if (kind === 'rocket') s.space(g); else drawSky(g, th, camx, camy, z, s);
@@ -1010,20 +993,20 @@ SCENES.drive = a => {
       const x0 = camx - W * ax / z - 80, x1 = camx + W * (1 - ax) / z + 80;
       s.back(g, x0, x1); if (kind !== 'rocket') s.land(g, x0, x1); s.mid(g, x0, x1);
       const q = sc * z * DPR();
-      // 车厢
+      // carriages
       for (const w of wagons) { const len = 150, x = car.x - car.comx + v.x0 * sc - 14 - w.i * (len + 14) - len / 2, r = 17; const y0 = tr.at(x - 48), y1 = tr.at(x + 48), aa = atan2(y1 - y0, 96); g.save(); g.translate(x, (y0 + y1) / 2 - r * 2); g.rotate(aa); const im = s['wg' + w.i] ||= sprite(len + 40, 150, z * DPR(), g => { g.translate(0, 40); box(g, '#4A4552', len / 2 + 6, 6, 24, 5, 2); const body = mk('rect', 0, -20, len, w.b ? 66 : 50, w.b ? W0 : w.c, { c: 6, d: g => { if (w.b) { box(g, B, 0, 26, len, 14); box(g, R, 0, 12, len, 4); for (let i = 0; i < 4; i++) glass(g, -51 + i * 34, -12, 26, 20, 5); } else { disc(g, 'rgba(255,240,214,.8)', 0, 0, 13); pie(g, 'rgba(70,34,66,.7)', 0, 0, 13, 0, PI); for (const u of [-50, -30, 30, 50]) line(g, 'rgba(70,34,66,.2)', 2, u, -25, u, 25); } } }); if (w.b) body.y = -28; if (!w.b) for (const [t, qx] of [[(w.i + a.lv) % 4, -36], [(w.i + a.lv + 1) % 4, 32]]) { g.save(); g.translate(qx, -36); g.scale(.62, .62); pal(g, t); g.restore(); } g.save(); g.translate(0, body.y); drawPart(g, body); g.restore(); }); blit(g, im, 0, -40 + sin(T * 7 + w.i) * .5); g.restore(); for (const o of [-44, 44]) { const wy = tr.at(x + o) - r, wp = s.wgw ||= tw(0, 17, '#8A8390'); g.save(); g.translate(x + o, wy); spr(g, wp, z * DPR(), car.x / r); g.restore(); } }
       g.save(); g.translate(car.x, car.y); g.rotate(car.a); if (car.comx !== undefined) g.translate(-car.comx, -car.comy); g.scale(sc, sc); if (kind === 'fly' || kind === 'rocket') g.translate(-v.cx, kind === 'fly' ? 0 : 0);
       drawCar(g, v, { q, t: T, gas: gas > 0, live: 1, beam: th.night ? .9 : 0, spin: gas || car.fly, sway: clamp(-(car.vx || 0) * .0008, -.4, .4) + sin(T * 4) * .05, wheels: v.hw ? null : (car.w || v.wheels.map(() => ({ e: 0, phi: car.x / 14 }))).map(w => ({ e: (w.e || 0) / sc, phi: w.phi })) });
       if (v.tread && car.w) { const ph = (car.x / sc) % 22; g.fillStyle = '#5B5463'; for (let x = -110; x < 110; x += 22) { const u = ((x + 110 - ph) % 220 + 220) % 220 - 110; g.fillRect(u - 4, -5, 8, 5); g.fillRect(-u - 4, -88, 8, 5); } }
       g.restore();
-      // 烟
+      // smoke
       const smoke = [...(v.fx || []).map(f => [f[1], f[2]]), ...(v.deco || []).filter(d => DECOS[d.t].smoke).map(d => [d.x, d.y - 40])]; if (smoke.length && car.comx !== undefined && T - engT > (gas ? .16 : .5)) { engT = T; for (const [fx, fy] of smoke) { const lx = fx * sc - car.comx, ly = fy * sc - car.comy; puff(car.x + lx * cos(car.a) - ly * sin(car.a), car.y + lx * sin(car.a) + ly * cos(car.a), { r: 8, grow: 24, vx: car.vx * .3, c: th.night ? '#8E88B8' : mix(th.bot, W0, .5) }); } }
       s.front(g, x0, x1); drawParts(g); g.restore();
       engine(true, abs(car.vx), boo, kind);
-      // 顶部进度：一根细线一粒珠
+      // progress at the top: a thin line with a bead
       const lc = th.night || kind === 'rocket' && car.s > 2600 ? '#FFF6E2' : th.deep; if (!mine) { const w = min(W - 280, 380), px = W / 2 - w / 2, y = 38, u = clamp((kind === 'rocket' ? car.s : car.x - 240) / (kind === 'rocket' ? fin : fin - 240), 0, 1); box(g, al(lc, .22), W / 2, y, w, 3, 1.5); if (u > .01) box(g, al(lc, .7), px + w * u / 2, y, w * u, 3, 1.5); disc(g, W0, px + w * u, y, 8); disc(g, R, px + w * u, y, 5); g.strokeStyle = al(lc, .7); g.lineWidth = 2; st(g, px + w, y + 6, px + w, y - 14, px + w + 13, y - 9, px + w, y - 4); }
       else { disc(g, Y, W / 2 - 18, 40, 8); g.fillStyle = al(lc, .8); g.font = `500 24px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(got, W / 2, 41); }
-      // 油门
+      // accelerator
       const p = s.ped; if (!over) { g.save(); g.translate(p.x, p.y); const k = 1 - boo * .07 + (idle > 2 ? pulse() * .05 : 0); g.scale(k, k); paper(g, p.r, 1); if (boo > .02) { g.globalAlpha = boo * .8; g.strokeStyle = '#FFD890'; g.lineWidth = 5; arc(g, 0, 0, p.r + 5); g.globalAlpha = 1; } if (kind !== 'road' && kind !== 'rail') g.rotate(kind === 'fly' ? -.5 : -PI / 2); g.strokeStyle = R; g.lineWidth = 6.5; g.lineCap = g.lineJoin = 'round'; const m = boo * 4; st(g, -19 + m, -21, 2 + m, 0, -19 + m, 21); g.globalAlpha = .5; st(g, 3 + m, -21, 24 + m, 0, 3 + m, 21); g.restore(); if (idle > (s.pressed ? 6 : 1.6)) { const c = (idle % 1.4); hand(g, p.x + 4, p.y + 14, c < .9 ? 1 : 0); if (!s.told) { s.told = 1; say(kind === 'rocket' ? '按住按钮，发射！' : kind === 'fly' ? '按住就飞高高！' : '按住油门，出发！'); } } }
       if (over) { over += dt; s.result(g); }
     },
@@ -1043,7 +1026,7 @@ SCENES.drive = a => {
       }
     },
     pop(e) { if (e.hit) return; e.hit = 1; e.t = 0; if (e.k === 'balloon') { Kit.tone({ freq: 900, to: 200, d: .08, v: .25, type: 'triangle' }); Kit.noise({ d: .07, v: .22, freq: 1800 }); burst(e.x, e.y, 16, { cols: [e.c, W0], sp: 320 }); } if (e.k === 'ring') { Kit.sfx.ding(); burst(e.x, e.y, 16, { sp: 340 }); } if (e.k === 'cloud') { Z.puff(); for (let i = 0; i < 9; i++) puff(e.x + random() * 90 - 45, e.y + random() * 40 - 20, { vx: random() * 260 - 130, vy: random() * 160 - 80, r: 18, grow: 10, l: .7, m: .7 }); } if (e.k === 'bird') { Z.bird(); } if (e.k === 'rock') { Z.wood(); burst(e.x, e.y, 20, { cols: [TAN, P, W0], sp: 340 }); } if (e.k === 'sat') { for (let i = 0; i < 4; i++) Kit.tone({ freq: i % 2 ? 1300 : 980, d: .07, v: .1, t: i * .1, type: 'square' }); } },
-    space(g) { // 火箭的天空：从暖晨一路升到深空
+    space(g) { // rocket sky: from warm morning up to deep space
       const alt = max(0, -camy), ks = [[0, '#F0B08A', '#FBE3BC'], [1300, '#D98A8C', '#F6C7A2'], [2600, '#6F6FA8', '#D79AA2'], [3900, '#2A2F68', '#6A5E98'], [5200, '#12143A', '#2B2C62'], [6900, '#0B0C28', '#1C1D4A']]; let i = 0; while (i < ks.length - 2 && alt > ks[i + 1][0]) i++; const t = clamp((alt - ks[i][0]) / (ks[i + 1][0] - ks[i][0]), 0, 1), c0 = mix(ks[i][1], ks[i + 1][1], t), c1 = mix(ks[i][2], ks[i + 1][2], t);
       g.fillStyle = lin(g, 0, 0, 0, H, c0, c1); g.fillRect(0, 0, W, H); const n = min(W, H);
       if (alt > 2200) { g.globalAlpha = clamp((alt - 2200) / 1500, 0, 1); for (let i = 0; i < 90; i++) { const y = ((hash(i + 3) * H * 1.2 + alt * (.06 + hash(i) * .1) * z) % (H * 1.1)), x = hash(i) * W; disc(g, `rgba(255,244,220,${.35 + .5 * hash(i + 5)})`, x, y, .8 + 1.4 * hash(i + 7)); } g.globalAlpha = 1; }
@@ -1066,9 +1049,9 @@ SCENES.drive = a => {
       const a0 = floor(x0 / STEP) * STEP, Lh = camy + H / z + 60, path = o => { g.beginPath(); g.moveTo(x0, Lh); for (let x = a0; x <= x1 + STEP; x += STEP) g.lineTo(x, tr.at(x) + o); g.lineTo(x1 + STEP, Lh); g.closePath(); };
       for (const w of tr.water) if (w.x1 > x0 && w.x0 < x1) { g.fillStyle = al(mix(th.top, '#4F8FA6', .5), .85); g.fillRect(w.x0 - 26, w.y, w.x1 - w.x0 + 52, 60); }
       const gy = tr.at(car.x); path(0); g.fillStyle = lin(g, 0, gy - 40, 0, gy + 420, mix(th.ground, th.lit, .14), th.ground, th.deep); g.fill();
-      path(34); g.fillStyle = al(th.deep, .2); g.fill(); g.save(); path(34); g.clip(); // 地下埋着几何形，几乎看不见
+      path(34); g.fillStyle = al(th.deep, .2); g.fill(); g.save(); path(34); g.clip(); // barely visible geometry buried underground
       for (let i = floor(x0 / 260); i < x1 / 260; i++) { const h = hash(i * 5.3), x = i * 260 + 60, y = tr.at(x) + 130 + h * 60; g.fillStyle = al(th.lit, .055); if (h < .34) { g.beginPath(); g.arc(x, y, 50, 0, TAU); g.fill(); } else if (h < .67) { g.beginPath(); g.moveTo(x - 60, y + 50); g.lineTo(x, y - 50); g.lineTo(x + 60, y + 50); g.fill(); } else g.fillRect(x - 44, y - 44, 88, 88); } g.restore();
-      // 投影落在路面上
+      // shadow falls on the road
       const alt = car.y !== undefined && car.comy !== undefined ? max(0, tr.at(car.x) - (car.y - car.comy)) : max(0, tr.at(car.x) - car.y), sl = atan2(tr.at(car.x + 50) - tr.at(car.x - 50), 100); g.save(); path(1); g.clip();
       for (const e of tr.e) { if (e.x < x0 - 200 || e.x > x1 + 200) continue; if (e.k === 'pal') palShadow(g, e.t, e.x, e.y + 2, .3); if (e.k === 'stack') { g.fillStyle = 'rgba(40,20,52,.34)'; for (const b of e.b) { const gy = tr.at(b.x), h = max(0, gy - b.y); g.save(); g.translate(b.x + h * .95, gy + h * .34); g.transform(1, 0, -.95, .34, 0, 0); g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); g.restore(); } } }
       g.fillStyle = 'rgba(46,24,56,.42)'; for (const w of wagons) { const x = car.x - car.comx + v.x0 * sc - 14 - w.i * 164 - 75, h = 66; g.save(); g.translate(x, tr.at(x)); g.transform(1, 0, -.95, -.34, 0, 0); g.fillRect(-75, -h - 6, 150, h - 14); g.fillRect(-60, -30, 32, 30); g.fillRect(28, -30, 32, 30); g.restore(); }
@@ -1121,7 +1104,7 @@ SCENES.drive = a => {
   return s;
 };
 
-// ───────────────────────── 发明工坊 ─────────────────────────
+// ───────────────────────── Invention workshop ─────────────────────────
 SCENES.invent = a => {
   let cfg = JSON.parse(JSON.stringify(a?.cfg || save.cur || defaultCar())), car = carFrom(cfg), tab = 'wheel', S0 = 1, bg, drag = new Map(), hopT = 0, spin = [0, 0], cells = [], idle = 0, tilt = 0, flash = 0, fly = null, nextW = 0; const TABS = ['body', 'wheel', 'deco', 'paint'];
   const wcache = {}; const thumbs = {};
@@ -1188,7 +1171,7 @@ SCENES.invent = a => {
   return s;
 };
 
-// ───────────────────────── 展厅 ─────────────────────────
+// ───────────────────────── Gallery ─────────────────────────
 SCENES.gallery = () => {
   let bg, fr = []; const s = {
     get fr() { return fr; },
@@ -1207,7 +1190,7 @@ SCENES.gallery = () => {
   }; return s;
 };
 
-// ───────────────────────── 输入 ─────────────────────────
+// ───────────────────────── Input ─────────────────────────
 const ptr = new Map();
 addEventListener('pointerdown', e => { const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0 }; ptr.set(p.id, p); if (wipe || !scene) return; const b = hitBtn(p.x, p.y); if (b) { p.b = b; b.p = 1; Kit.sfx.tap(); b.on(); return; } scene.down?.(p); });
 addEventListener('pointermove', e => { const p = ptr.get(e.pointerId); if (!p) return; p.x = e.clientX; p.y = e.clientY; p.moved = max(p.moved, hypot(p.x - p.sx, p.y - p.sy)); });
@@ -1216,18 +1199,18 @@ addEventListener('pointerup', lift(false)); addEventListener('pointercancel', li
 const dropAll = () => { for (const p of [...ptr.values()]) { ptr.delete(p.id); if (!p.b) scene?.up?.(p, true); } };
 addEventListener('blur', dropAll); document.addEventListener('visibilitychange', () => { if (document.hidden) { dropAll(); engine(false); } });
 
-// ───────────────────────── 启动 ─────────────────────────
+// ───────────────────────── Startup ─────────────────────────
 g = Kit.canvas(cvs, (w, h) => { W = w; H = h; scene?.layout(); atmos(); });
 setScene('title');
 let frameMs = 0;
 Kit.loop((dt, tot) => {
   T = tot; const t0 = performance.now(); tickMusic(); tickParts(dt); scene.draw(g, dt); for (const b of btns) drawBtn(g, b); if (wipe) drawWipe(g, dt); frameMs = lerp(frameMs, performance.now() - t0, .05);
 });
-// 测试用
+// for tests
 window.__test = {
   V, save, get scene() { return sceneName; }, get s() { return scene; }, get busy() { return !!wipe; }, get btns() { return btns.map(b => ({ id: b.id, x: b.x, y: b.y, r: b.r })); }, get ms() { return frameMs; },
   jump(name, arg) { wipe = null; setScene(name, arg); },
-  // 传送带上能拿的零件：起点和（考虑抬高后的）手指终点
+  // parts on the belt that can be picked up: start and finger end point (allowing for the lift)
   pieces() { const s = scene; return s.items.filter(i => i.st === 'belt' && i.vis && !i.extra && abs(i.x - i.tx) < 6).map(i => { const q = s.freeSlot(i)[0]; return { x: i.x, y: i.y, ok: s.okRot(i), tx: s.sx(q.p), ty: s.sy(q.p) + s.liftOf(i) }; }); },
   sheet(ids) { cancelAnimationFrame(0); wipe = null; sceneName = 'sheet'; btns = []; scene = { layout() {}, draw(g) { box(g, '#EFD9BC', W / 2, H / 2, W, H); const c = 4, r = Math.ceil(ids.length / c); ids.forEach((v, i) => { if (typeof v === 'number') v = V[v]; const cw = W / c, ch = H / r, q = min((cw - 30) / v.bw, (ch - 40) / v.bh); g.save(); g.translate(cw * (i % c + .5), ch * (floor(i / c) + 1) - 14); g.scale(q, q); g.translate(-v.cx, 0); caster(g, v, 0, 0, 1, 0, .3); drawCar(g, v, { q: q * DPR(), t: 1 }); g.restore(); }); } }; },
   carFrom, BODIES, WHEELS, DECOS,

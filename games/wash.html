@@ -9,9 +9,11 @@
 <body>
 <canvas id="c"></canvas>
 <script src="../kit.js"></script>
+<script src="../sound.js"></script>
+<script src="../songs.js"></script>
 <script>
 'use strict';
-/* ========== 1. 小工具 ========== */
+/* ========== 1. helpers ========== */
 const TAU = Math.PI * 2, R = Math.random;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -20,7 +22,7 @@ const back = k => { const c = 1.9; k -= 1; return 1 + (c + 1) * k * k * k + c * 
 const pickOne = a => a[R() * a.length | 0];
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const mixCache = new Map();
-function mix(a, b, k) {           // 混两个十六进制颜色
+function mix(a, b, k) {           // mix two hex colours
   const key = a + b + k; let v = mixCache.get(key);
   if (!v) { const A = hex(a), B = hex(b); v = '#' + A.map((x, i) => Math.round(lerp(x, B[i], k)).toString(16).padStart(2, '0')).join(''); mixCache.set(key, v); }
   return v;
@@ -36,7 +38,7 @@ function oval(g, x, y, a, b, f, rot = 0) { g.fillStyle = f; g.beginPath(); g.ell
 function rr(x, y, w, h, r) { const k = `r${x},${y},${w},${h},${r}`; let p = pathCache.get(k); if (!p) { p = new Path2D(); r = Math.min(r, w / 2, h / 2); p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r); p.arcTo(x, y + h, x, y, r); p.arcTo(x, y, x + w, y, r); p.closePath(); pathCache.set(k, p); } return p; }
 function lg(g, x0, y0, x1, y1, ...st) { const q = g.createLinearGradient(x0, y0, x1, y1); st.forEach((c, i) => Array.isArray(c) ? q.addColorStop(c[0], c[1]) : q.addColorStop(i / (st.length - 1), c)); return q; }
 function rg(g, x, y, r, ...st) { const q = g.createRadialGradient(x, y, 0, x, y, r); st.forEach((c, i) => Array.isArray(c) ? q.addColorStop(c[0], c[1]) : q.addColorStop(i / (st.length - 1), c)); return q; }
-// 预渲染小图：key 命中就直接用
+// pre-rendered images, reused by key
 const sprites = new Map();
 function spr(key, w, h, fn, k = 2) {
   let c = sprites.get(key);
@@ -45,7 +47,7 @@ function spr(key, w, h, fn, k = 2) {
 }
 const put = (g, c, x, y, s = 1) => g.drawImage(c, x - c.w * s / 2, y - c.h * s / 2, c.w * s, c.h * s);
 
-/* ========== 2. 厚涂画法：没有描边，靠光、材质和接缝说话。主光从左上来，暖；暗部偏冷 ========== */
+/* ========== 2. thick paint: no outlines; light, material and seams do the work. Warm key light from the upper left, cooler shade ========== */
 const DK = '#16262a', CREAM = '#f4ecdc', TEAL = '#24474c', CORAL = '#cf6a45', AMBER = '#e2ab4f';
 const RB = ['#b9483a', '#d5823f', '#dcb152', '#5f9470', '#3d7894', '#7c6590'];
 function shadeOf(c) { if (c === 'rainbow') return '30,24,40'; const [r, q, b] = hex(c); return r > q + 18 && r > b ? '58,16,22' : '8,34,46'; }
@@ -53,7 +55,7 @@ function fillOf(g, c, x0 = 60, x1 = 950) { return c === 'rainbow' ? lg(g, x0, 22
 function clipDo(g, d, fn) { g.save(); g.clip(P(d)); fn(g); g.restore(); }
 function line(g, d, c, w, a = 1) { g.save(); g.globalAlpha *= a; g.strokeStyle = c; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.stroke(P(d)); g.restore(); }
 function soft(g, x, y, a, b, c, al = 1, rot = 0) { g.save(); g.globalAlpha *= al; g.translate(x, y); g.rotate(rot); g.scale(a, b); circ(g, 0, 0, 1, rg(g, 0, 0, 1, [0, c], [.5, `rgba(${hex(c)},.42)`], [1, `rgba(${hex(c)},0)`])); g.restore(); }
-// 小零件：底色 + 上亮下暗 + 顶边一线光 + 极细的暗边
+// small parts: base, lighter above and darker below, a line of light on top, a very thin dark edge
 function part(g, d, col, { lw = 1, y0, y1, hi = .5, lo = .52 } = {}) {
   const p = P(d); g.lineJoin = g.lineCap = 'round'; const sh = shadeOf(col);
   if (lw) { g.strokeStyle = `rgba(${sh},.62)`; g.lineWidth = 3; g.stroke(p); }
@@ -62,7 +64,7 @@ function part(g, d, col, { lw = 1, y0, y1, hi = .5, lo = .52 } = {}) {
   g.fillStyle = lg(g, 0, y0, h * .25, y1, [0, `rgba(255,240,212,${hi})`], [.4, 'rgba(255,240,212,.06)'], [.52, `rgba(${sh},.04)`], [1, `rgba(${sh},${lo})`]); g.fillRect(-900, y0 - 30, 2900, h + 60);
   g.strokeStyle = lg(g, 0, y0, 0, y0 + h * .6, 'rgba(255,246,226,.85)', 'rgba(255,246,226,0)'); g.lineWidth = 4; g.stroke(p); g.restore();
 }
-// 湿漆车身：天光、窗光、清晰的地平线反射、地面回光，再加边缘的环境遮蔽
+// wet paint: sky light, window light, a crisp horizon reflection, bounce from the floor, then occlusion at the edges
 function paint(g, d, c, x0, x1, y0, h, y1) {
   const p = P(d), sh = shadeOf(c), w = x1 - x0; g.fillStyle = fillOf(g, c, x0, x1); g.fill(p); g.save(); g.clip(p);
   g.fillStyle = lg(g, 0, y0, 0, h, [0, 'rgba(255,240,212,.62)'], [.35, 'rgba(255,238,208,.2)'], [1, 'rgba(255,238,208,.05)']); g.fillRect(x0, y0, w, h - y0);
@@ -85,11 +87,11 @@ function glass(g, d, x0, y0, x1, y1, lw = 5) {
 const chrome = (g, d, y0, y1, lw = 2) => { const p = P(d); g.strokeStyle = 'rgba(14,28,32,.7)'; g.lineWidth = lw ? 3 : 0.01; g.stroke(p); g.fillStyle = lg(g, 0, y0, 0, y1, [0, '#fbf3e0'], [.38, '#b7c0ba'], [.52, '#50635f'], [.62, '#7d8c88'], [1, '#e2d8c2']); g.fill(p); };
 function star(g, x, y, r, n = 5, k = .5, rot = -Math.PI / 2) { g.beginPath(); for (let i = 0; i < n * 2; i++) { const a = rot + i * Math.PI / n, q = i % 2 ? r * k : r; g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.closePath(); }
 function heart(g, x, y, r) { g.beginPath(); g.moveTo(x, y + r * .9); g.bezierCurveTo(x - r * 1.5, y - r * .1, x - r * .8, y - r * 1.15, x, y - r * .4); g.bezierCurveTo(x + r * .8, y - r * 1.15, x + r * 1.5, y - r * .1, x, y + r * .9); g.closePath(); }
-// 笔触和颗粒：所有“画出来的”面都叠一点，像厚涂概念图
+// strokes and grain on every painted surface, like concept art
 const grain = (() => { const c = mk(512, 512), g = c.getContext('2d'); g.lineCap = 'round'; for (let i = 0; i < 700; i++) { const x = R() * 512, y = R() * 512, a = -.9 + R() * .5, l = 40 + R() * 90; g.strokeStyle = R() < .5 ? `rgba(255,240,208,${.008 + R() * .016})` : `rgba(10,34,42,${.008 + R() * .016})`; g.lineWidth = 12 + R() * 34; for (const [dx, dy] of [[0, 0], [-512, 0], [0, -512]]) { g.beginPath(); g.moveTo(x + dx, y + dy); g.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l); g.stroke(); } } for (let i = 0; i < 5000; i++) { g.fillStyle = R() < .5 ? 'rgba(255,250,235,.05)' : 'rgba(0,20,26,.045)'; g.fillRect(R() * 512, R() * 512, 1.6, 1.6); } return c; })();
 const brush = (g, x, y, w, h, op = 'source-atop', a = 1) => { g.save(); g.globalCompositeOperation = op; g.globalAlpha = a; g.fillStyle = g.createPattern(grain, 'repeat'); g.fillRect(x, y, w, h); g.restore(); };
 
-/* ---------- 轮毂：都是金属和烤漆 ---------- */
+/* ---------- hubs: all metal and enamel ---------- */
 const RIMS = ['steel', 'star', 'flower', 'candy', 'sun'];
 const RIMNAME = { steel: '银色轮子', star: '星星轮子', flower: '花瓣轮子', candy: '风车轮子', sun: '太阳轮子' };
 function rimArt(g, k, r) {
@@ -107,7 +109,7 @@ function wheel(g, x, y, r, rim, ang) {
   put(g, spr('rimgl', 144, 144, q => { q.beginPath(); q.arc(0, 0, 66, 0, TAU); q.clip(); q.fillStyle = lg(q, -30, -66, 30, 66, 'rgba(255,240,210,.42)', 'rgba(255,240,210,0)', 'rgba(8,30,38,.5)'); q.fillRect(-70, -70, 140, 140); q.strokeStyle = 'rgba(8,20,24,.55)'; q.lineWidth = 8; q.beginPath(); q.arc(0, 3, 68, 3.3, 6.1); q.stroke(); }), x, y, r / 100);
 }
 
-/* ---------- 小动物：毛绒绒的软体积，小眼睛 ---------- */
+/* ---------- animals: soft furry volumes with small eyes ---------- */
 const FOLK = { bear: ['#a47650', '#dcc09a', '小熊'], rabbit: ['#e9dfcf', '#d9aa9c', '小兔'], cat: ['#cf8f52', '#f0dfc2', '小猫'], panda: ['#ece6da', '#ece6da', '熊猫'], pig: ['#d9a196', '#ecc4b6', '小猪'], frog: ['#7f9e68', '#c9d3a0', '青蛙'] };
 function folkArt(g, k, happy) {
   g.translate(0, 4);
@@ -129,8 +131,8 @@ function folkArt(g, k, happy) {
 }
 const folk = (k, happy) => spr('folk' + k + happy, 170, 300, g => folkArt(g, k, happy));
 
-/* ========== 3. 八辆车（车坐标 1000x600，轮子着地 y=560，车头朝右） ==========
-   back 在车身后面的活动件，draw 静态车身，front 在前面的活动件；a={p:惊喜进度,t:时间} */
+/* ========== 3. eight vehicles (car space 1000x600, wheels on the ground at y=560, front to the right) ==========
+   back moving parts behind the body, draw static body, front moving parts in front; a={p:surprise progress,t:time} */
 const lamp = (g, x, y, a, b, c, rot = 0) => { oval(g, x, y, a + 3, b + 3, '#121c1e', rot); oval(g, x, y, a, b, c, rot); soft(g, x - a * .2, y - b * .3, a * .9, b * .6, '#fff0d8', .75, rot); };
 const arch = (g, x, y, r, c) => { g.fillStyle = '#0d1719'; g.beginPath(); g.arc(x, y, r + 11, Math.PI - .16, .16); g.closePath(); g.fill(); g.strokeStyle = lg(g, x - r, y - r, x + r, y, 'rgba(255,244,220,.75)', 'rgba(255,244,220,.08)'); g.lineWidth = 3; g.beginPath(); g.arc(x, y, r + 13, Math.PI + .05, -.05); g.stroke(); };
 const handle = (g, x, y, w = 40) => { g.fillStyle = 'rgba(8,20,24,.4)'; g.fill(rr(x, y + 3, w, 9, 4)); chrome(g, rr(x, y, w, 8, 4), y, y + 8, 0); };
@@ -139,7 +141,7 @@ const under = (g, x0, x1, y) => { g.fillStyle = '#10191b'; g.fill(rr(x0, y, x1 -
 function beacon(g, x, y, c, on, w = 34) { chrome(g, rr(x - w - 4, y - 7, w * 2 + 8, 9, 4), y - 7, y + 2); part(g, `M${x - w} ${y - 7}V${y - 18}Q${x - w} ${y - 34} ${x - w * .5} ${y - 35}H${x + w * .5}Q${x + w} ${y - 34} ${x + w} ${y - 18}V${y - 7}Z`, on ? mix(c, '#ffffff', .5) : c, { y0: y - 38, y1: y - 6 }); if (on) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, x, y - 20, 110, 80, c, .9); g.restore(); } }
 function bumper(g, x0, x1, y, h = 18) { chrome(g, rr(x0, y, x1 - x0, h, h / 2), y, y + h); g.fillStyle = '#1b2729'; g.fill(rr(x0 + 8, y + h * .5, x1 - x0 - 16, 4, 2)); }
 const NOA = { p: 0, t: 0 }, none = () => { };
-// 平头卡车驾驶室（消防车、垃圾车共用）
+// flat-nosed cab (shared by the fire engine and the bin lorry)
 function cab(g, c) {
   const k = 'M688 500V232Q688 196 724 193H858Q906 193 918 228L944 340Q954 376 954 424V488Q954 500 942 500Z'; paint(g, k, c, 680, 960, 190, 372, 500);
   glass(g, 'M724 216H852Q862 216 865 226L886 326Q886 334 878 334H724Q714 334 714 324V226Q714 216 724 216Z', 714, 216, 886, 334); g.save(); g.globalAlpha = .5; oval(g, 790, 324, 34, 30, '#0f1e22'); oval(g, 790, 282, 17, 20, '#0f1e22'); g.restore();
@@ -271,7 +273,7 @@ for (const k in CARS) for (const f of ['back', 'front']) CARS[k][f] ||= none;
 const bodyArt = (g, car, c, a = NOA) => { car.back(g, c, a); car.draw(g, c); car.front(g, c, a); };
 const ORDER = ['sedan', 'fire', 'digger', 'police', 'bus', 'trash', 'train', 'plane'];
 
-/* ---------- 贴纸（珐琅徽章）、藏起来的图案、车顶饰 ---------- */
+/* ---------- stickers (enamel badges), hidden pictures, roof ornaments ---------- */
 const STK = { star: '星星', heart: '爱心', flower: '小花', bolt: '闪电', paw: '小爪印', rainbow: '彩虹', crown: '皇冠', dino: '小恐龙' };
 const STKS = Object.keys(STK);
 function stickerShape(g, k) {
@@ -294,7 +296,7 @@ const sticker = k => spr('st' + k, 116, 116, g => {
 const CN = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
 const hideArt = k => typeof k === 'number' ? spr('hn' + k, 116, 116, g => { circ(g, 1.5, 4, 43, 'rgba(10,28,34,.32)'); circ(g, 0, 0, 42, '#f6eedd'); g.strokeStyle = TEAL; g.lineWidth = 2.5; g.beginPath(); g.arc(0, 0, 35.5, 0, TAU); g.stroke(); g.font = `600 52px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = TEAL; g.fillText(k, 0, 3); }) : sticker(k);
 const TOPS = { siren: '警灯', duck: '小黄鸭', prop: '竹蜻蜓', bow: '蝴蝶结', ears: '兔耳朵' };
-// 车顶装饰，(0,0) 是车顶落点，往上画
+// roof ornament, (0,0) is where it sits, drawn upwards
 function topArt(g, k, t = 0, on = 0) {
   if (k === 'siren') beacon(g, 0, 2, '#c05a3c', on && Math.sin(t * 12) > 0, 32);
   if (k === 'duck') { part(g, 'M-48 -32Q-36 -10 -4 -46Q22 -52 40 -40Q50 -20 34 -4Q0 6 -26 -4Q-46 -12 -48 -32Z', '#dfae45', { y0: -50, y1: 2 }); part(g, 'M16 -80Q42 -80 43 -54Q42 -32 18 -31Q-7 -32 -8 -55Q-7 -79 16 -80Z', '#e6b952', { y0: -80, y1: -30 }); part(g, 'M38 -58Q58 -58 60 -50Q54 -43 38 -45Z', '#cf7440', { y0: -58, y1: -44 }); circ(g, 25, -60, 3.6, '#1c2a2e'); circ(g, 24, -61, 1.3, '#fff'); line(g, 'M-22 -24Q-4 -10 14 -24', '#8d6420', 3, .5); }
@@ -303,7 +305,7 @@ function topArt(g, k, t = 0, on = 0) {
   if (k === 'ears') { part(g, 'M-46 4Q-44 -18 0 -20Q44 -18 46 4Z', '#b9694c', { y0: -20, y1: 4 }); for (const s of [-1, 1]) { g.save(); g.translate(s * 20, -12); g.rotate(s * .14 + Math.sin(t * (on ? 9 : 2)) * .07); part(g, 'M-14 0C-23 -40 -15 -90 0 -90C15 -90 23 -40 14 0Z', '#ece2d0', { y0: -90, y1: 0 }); part(g, 'M-6 -10C-11 -40 -7 -70 0 -70C7 -70 11 -40 6 -10Z', '#d3a093', { lw: 0 }); g.restore(); } }
 }
 
-/* ---------- 车灯就是表情：镜头会看人，眼皮（车漆色灯罩）会垂下、眯起、睁大 ---------- */
+/* ---------- Headlights are the face: the lenses look at you and the lids (body-coloured covers) droop, squint and widen ---------- */
 function drawEyes(g, car, c, f) {
   const [x, y, ry, rx, rot = 0] = car.eyes[0], on = Math.max(f.glow, f.mood > .6 ? .35 : 0), sad = Math.max(0, -f.mood); g.save(); g.translate(x, y);
   if (f.glow > 0) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, rx * .5, 0, ry * 4.4, ry * 3.4, '#ffdc98', f.glow * .8); g.restore(); }
@@ -319,7 +321,7 @@ function drawEyes(g, car, c, f) {
 const FACE = { mood: 1, joy: false, lx: .2, ly: 0, blink: 0, squint: 0, glow: 0 };
 function drawHides(g, cfg) { const h = CARS[cfg.car].hides; (cfg.hide || []).forEach((k, i) => put(g, hideArt(k), h[i][0], h[i][1], cfg.hide.length > 2 ? .62 : .84)); }
 function drawTop(g, cfg, t, on, dy = 0) { if (!cfg.top) return; const [x, y] = CARS[cfg.car].roof; g.save(); g.translate(x, y + 9 + dy); topArt(g, cfg.top, t, on); g.restore(); }
-// 整辆车直接画（缩略图、相册、订单用）
+// draw the whole car directly (thumbnails, album, orders)
 function drawCar(g, cfg, { a = NOA, face = FACE, ang = 0 } = {}) {
   const car = CARS[cfg.car]; drawTop(g, cfg, a.t, a.p > 0); bodyArt(g, car, cfg.color, a); drawHides(g, cfg);
   for (const w of car.wheels) wheel(g, w[0], w[1], w[2], cfg.rim, ang);
@@ -327,13 +329,13 @@ function drawCar(g, cfg, { a = NOA, face = FACE, ang = 0 } = {}) {
 }
 const freshCfg = id => ({ car: id, color: CARS[id].color, rim: CARS[id].rim, top: null, st: [], hide: [] });
 
-/* ========== 4. 颜色与关卡 ========== */
+/* ========== 4. colours and levels ========== */
 const COL = { red: ['#b9483a', '红色'], orange: ['#d5823f', '橙色'], yellow: ['#dcb152', '黄色'], green: ['#4f8163', '绿色'], blue: ['#33688c', '蓝色'], purple: ['#735a8c', '紫色'], pink: ['#cf8a86', '粉色'], rainbow: ['rainbow', '彩虹色'], white: ['#ebe4d5', '白色'], sky: ['#86b2bd', '天蓝色'] };
 const COLS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'rainbow'], MIXCOLS = ['red', 'yellow', 'blue', 'white'];
 const MIX = { 'blue+red': 'purple', 'red+yellow': 'orange', 'blue+yellow': 'green', 'red+white': 'pink', 'blue+white': 'sky' };
 const colKey = v => Object.keys(COL).find(k => COL[k][0] === v);
 const mixOf = (a, b) => MIX[[a, b].sort().join('+')] || b;
-// help：3 手把手 … 0 自己想；dirt：mud 泥 snow 雪 oil 油；want：顾客想要的样子
+// help: 3 fully guided … 0 on your own; dirt: mud, snow, oil; want: what the customer asked for
 const LV = [
   { car: 'sedan', hide: ['star'], help: 3, tabs: 2 }, { car: 'fire', hide: [1], help: 3, tabs: 2 }, { car: 'digger', hide: ['heart'], help: 2, tabs: 3 }, { car: 'police', hide: [2], help: 2, tabs: 3 },
   { car: 'bus', hide: [3], help: 2, tabs: 4 }, { car: 'trash', hide: ['flower'], help: 2, tabs: 4 }, { car: 'train', hide: [5], help: 2, tabs: 4 }, { car: 'plane', hide: ['paw'], help: 2, tabs: 4 },
@@ -349,9 +351,9 @@ function randomLevel() {
   return { car, hide: R() < .5 ? [1 + (R() * 9 | 0)] : Array(hn).fill(k), snow: R() < .5, oil: R() < .5, help: 1, tabs: 4, mix: mixy, want, rand: 1 };
 }
 
-/* ========== 5. 工具造型（原点＝工作点）：黄铜、胡桃木、亚麻、海绵 ========== */
+/* ========== 5. tools (origin = working point): brass, walnut, linen, sponge ========== */
 const WOOD = '#8a5c39', BRASS = '#cf9f4e', NICK = '#b9c0b8';
-function gunArt(g) { // 高压水枪：喷嘴在左上
+function gunArt(g) { // pressure washer: nozzle at the upper left
   g.save(); g.rotate(.62);
   part(g, 'M92 26Q106 80 124 106Q132 118 118 124L98 127Q88 126 84 114Q70 78 68 26Z', WOOD, { y0: 26, y1: 128 }); for (const y of [54, 72, 90]) line(g, `M${76 + (y - 54) * .2} ${y}L${98 + (y - 54) * .4} ${y - 3}`, '#3a2414', 2, .5); line(g, 'M78 40Q62 44 64 62Q67 74 80 68', '#1b2729', 5);
   chrome(g, rr(0, -8, 64, 16, 5), -8, 8); part(g, 'M-14 -13H6Q14 -12 14 0Q14 12 6 13H-14Q-18 0 -14 -13Z', BRASS, { y0: -13, y1: 13 }); part(g, rr(44, -12, 9, 24, 3), BRASS, { y0: -12, y1: 12 });
@@ -362,7 +364,7 @@ function spongeArt(g) {
   clipDo(g, d, () => { for (let i = 0; i < 80; i++) { const h = n => { const v = Math.sin(i * 12.9 + n * 78.2) * 43758.5; return v - Math.floor(v); }, x = h(1) * 136 - 68, y = h(2) * 100 - 50, r = 1.2 + h(3) ** 3 * 7; oval(g, x, y, r, r * .8, 'rgba(120,76,22,.5)'); oval(g, x + .8, y + 1.4, r * .7, r * .45, 'rgba(255,232,176,.5)'); } });
   for (const [x, y, r] of [[-56, 40, 15], [-32, 48, 18], [-4, 51, 16], [22, 48, 18], [50, 41, 15], [-44, 54, 10], [10, 58, 9]]) { circ(g, x, y, r, rg(g, x - r * .3, y - r * .4, r * 1.4, [0, '#fffdf6'], [.6, '#eef3ee'], [1, '#b4c9ca'])); }
 }
-function showerArt(g) { // 花洒头朝左上
+function showerArt(g) { // shower head facing upper left
   g.save(); g.translate(26, 20); g.rotate(.7); part(g, 'M40 -11H140Q152 -10 152 0Q152 10 140 11H40Z', WOOD, { y0: -11, y1: 11 }); part(g, rr(34, -13, 14, 26, 4), BRASS, { y0: -13, y1: 13 });
   part(g, 'M-6 -50Q38 -42 42 0Q38 42 -6 50Q-18 0 -6 -50Z', NICK, { y0: -50, y1: 50, hi: .7, lo: .6 }); part(g, 'M-6 -51Q8 0 -6 51Q-22 52 -24 0Q-22 -52 -6 -51Z', '#e6e3d6', { y0: -52, y1: 52 }); for (const x of [-15, -8]) for (const y of [-36, -24, -12, 0, 12, 24, 36]) circ(g, x + Math.abs(y) * .05, y, 2.1, '#2b3c3f'); g.restore();
 }
@@ -370,13 +372,13 @@ function towelArt(g) {
   const d = 'M-70 -42Q-36 -52 0 -46Q40 -52 70 -40Q76 0 66 42Q34 53 2 46Q-38 53 -68 42Q-76 0 -70 -42Z'; soft(g, 6, 30, 90, 42, '#0e2a33', .4); part(g, d, '#e9dec6', { y0: -52, y1: 54, lo: .4 });
   clipDo(g, d, () => { for (const x of [-48, 42]) { g.fillStyle = '#b9694c'; g.fillRect(x, -70, 9, 140); g.fillRect(x + 13, -70, 3, 140); } for (const [q, a] of [['#3a4a4a', .22], ['#fffaf0', .7]]) { line(g, 'M-90 6C-40 26 -10 20 14 2C40 -16 70 -8 96 4', q, 5, a); g.translate(0, -5); } g.strokeStyle = 'rgba(90,76,52,.13)'; g.lineWidth = 1.4; for (let i = -80; i < 80; i += 6) { g.beginPath(); g.moveTo(i, -60); g.lineTo(i + 3, 60); g.moveTo(-80, i); g.lineTo(80, i + 2); g.stroke(); } });
 }
-function dryerArt(g) { // 热风机：风口在左上
+function dryerArt(g) { // hot-air blower: outlet at the upper left
   g.save(); g.rotate(.5); part(g, 'M84 26L108 106Q110 120 96 122H84Q74 122 70 110L58 26Z', WOOD, { y0: 26, y1: 122 }); part(g, 'M4 -21L52 -34Q136 -44 142 0Q136 44 52 34L4 21Z', '#e6dac2', { y0: -40, y1: 40 }); part(g, rr(-12, -24, 24, 48, 7), BRASS, { y0: -24, y1: 24 }); circ(g, 104, 0, 19, '#2b393b'); for (let i = -2; i < 3; i++) line(g, `M${92} ${i * 6}H${116}`, '#b9c0b8', 2, .7); part(g, rr(66, 40, 10, 18, 4), CORAL, { lw: 0 }); g.restore();
 }
-function canArt(g, c) { // 喷漆罐：喷嘴在左上
+function canArt(g, c) { // spray can: nozzle at the upper left
   g.save(); g.translate(30, 26); g.rotate(.22); part(g, rr(-10, -32, 20, 18, 5), CREAM, { y0: -32, y1: -14 }); circ(g, -7, -24, 2.5, '#1b2729'); g.fillStyle = lg(g, -30, 0, 30, 0, '#8a9793', '#f3eddd', '#9fa9a3', '#5c6b69'); g.fill(P('M-29 12Q-27 -13 0 -14Q27 -13 29 12Z')); const d = rr(-32, 10, 64, 98, 9); g.fillStyle = c === 'rainbow' ? lg(g, 0, 10, 0, 108, ...RB) : c; g.fill(d); g.fillStyle = lg(g, -32, 0, 32, 0, [0, 'rgba(8,30,38,.35)'], [.24, 'rgba(255,244,220,.55)'], [.42, 'rgba(255,244,220,.04)'], [1, 'rgba(8,30,38,.45)']); g.fill(d); g.fillStyle = 'rgba(246,238,221,.92)'; g.fill(rr(-32, 46, 64, 26, 0)); circ(g, 0, 59, 7, solid(c)); g.restore();
 }
-function mudderArt(g) { // 一桶泥
+function mudderArt(g) { // a bucket of mud
   g.strokeStyle = '#55625f'; g.lineWidth = 4; g.beginPath(); g.arc(0, -18, 48, Math.PI * 1.05, Math.PI * 1.95); g.stroke(); part(g, 'M-52 -20H52L40 58H-40Z', '#8fa09b', { y0: -20, y1: 58 }); line(g, 'M-47 6H47M-43 34H43', '#3a4a4a', 2.4, .5); oval(g, 0, -20, 53, 13, '#5b6a67'); oval(g, 0, -20, 48, 10, '#4a3323'); part(g, 'M-44 -20Q-34 -40 -10 -36Q14 -48 30 -32Q46 -30 45 -18Q46 6 34 8Q26 6 26 -10Q0 -4 -20 -11Q-26 12 -34 12Q-42 6 -44 -20Z', '#6d4e33', { y0: -44, y1: 14 });
 }
 const TOOL = {
@@ -386,9 +388,9 @@ const TOOL = {
 };
 const toolSpr = (k, c) => k === 'can' ? spr('can' + c, 260, 260, g => { g.translate(-30, -56); canArt(g, c); }) : spr('tool' + k, 300, 300, g => { g.translate(TOOL[k].ox, TOOL[k].oy); TOOL[k].art(g); });
 
-/* ---------- 泡沫、水珠、手 ---------- */
+/* ---------- foam, droplets, hands ---------- */
 const PUFFS = 6;
-// 一团泡沫：先有整体的受光体积，再在表面和边缘长出大小不一的小泡
+// a clump of foam: lit volume first, then bubbles of all sizes on the surface and edges
 const puff = i => spr('puff' + i, 160, 160, g => {
   const rn = k => { const v = Math.sin(k * 91.7 + i * 13.3) * 43758.5; return v - Math.floor(v); }, lobes = []; for (let j = 0; j < 9; j++) { const a = j * 2.4 + i, d = j ? 30 + rn(j) * 10 : 0; lobes.push([Math.cos(a) * d, Math.sin(a) * d * .85, j ? 20 + rn(j + 20) * 12 : 34]); }
   g.globalAlpha = .28; for (const [x, y, r] of lobes) circ(g, x + 5, y + 9, r + 3, '#3f6469'); g.globalAlpha = 1; for (const [x, y, r] of lobes) circ(g, x, y, r + 1.5, '#b3c8c8');
@@ -405,10 +407,10 @@ const bubbleSpr = spr('bubble', 120, 120, g => {
 const glint = spr('glint', 120, 120, g => { circ(g, 0, 0, 34, rg(g, 0, 0, 34, 'rgba(255,255,255,.95)', 'rgba(255,226,160,.3)', 'rgba(255,255,255,0)')); star(g, 0, 0, 56, 4, .13); g.fillStyle = '#fff'; g.fill(); star(g, 0, 0, 28, 4, .22, 0); g.fill(); });
 const mist = spr('mist', 160, 160, g => circ(g, 0, 0, 78, rg(g, 0, 0, 78, 'rgba(255,255,255,.55)', 'rgba(240,250,255,.22)', 'rgba(255,255,255,0)')), 1);
 const handSpr = spr('hand', 150, 170, g => { g.translate(6, 0); const d = 'M-22 -70Q-22 -81 -11 -81Q0 -81 0 -70V-22Q3 -30 13 -30Q24 -30 24 -18V-12Q27 -20 36 -19Q45 -18 45 -8V-2Q48 -8 55 -6Q63 -4 63 8Q66 42 50 78H-12Q-24 50 -46 22Q-56 9 -45 1Q-35 -4 -22 9Z'; for (let i = 3; i > 0; i--) { g.save(); g.translate(5, 8); line(g, d, 'rgba(8,28,34,.13)', i * 6); g.restore(); } part(g, d, '#f2dfc4', { y0: -80, y1: 84, lo: .3 }); line(g, 'M24 -8V6M45 0V11', '#8a6a4a', 2.6, .5); part(g, rr(-20, 68, 76, 16, 4), '#b9694c', { y0: 68, y1: 84 }); });
-// 擦除刷：边缘不规则
+// eraser brush with an irregular edge
 const BR = [0, 1, 2].map(i => spr('br' + i, 200, 200, g => { g.filter = 'none'; for (const [k, al] of [[1, .4], [.965, 1]]) { g.globalAlpha = al; g.beginPath(); for (let a = 0; a < 40; a++) { const q = a / 40 * TAU, r = (92 + 5 * Math.sin(q * 5 + i) + 4 * Math.sin(q * 9 + i * 2)) * k; g.lineTo(Math.cos(q) * r, Math.sin(q) * r); } g.fillStyle = '#000'; g.fill(); } }, 1));
 
-/* ========== 6. 车身图层：泥、雪、油、泡沫、水珠、旧漆 ========== */
+/* ========== 6. body layers: mud, snow, oil, foam, droplets, old paint ========== */
 const LX = -50, LY = -70, LW = 1100, LH = 660, LS = 1.4, CELL = 25, GW = LW / CELL, GH = Math.ceil(LH / CELL);
 function layer(name) { const c = mk(LW * LS, LH * LS), g = c.getContext('2d'); g.setTransform(LS, 0, 0, LS, -LX * LS, -LY * LS); return { name, c, g, grid: new Uint8Array(GW * GH), total: 0, left: 0, alpha: 1, fade: false, used: false }; }
 const L = {}; for (const n of ['body', 'old', 'mask', 'mud', 'snow', 'oil', 'foam', 'wet', 'tmp', 'wetFull', 'core', 'shade', 'mudFull']) L[n] = layer(n);
@@ -428,7 +430,7 @@ function buildMask() {
 }
 function fillGrid(l, zone) { l.total = 0; for (let i = 0; i < l.grid.length; i++) l.total += l.grid[i] = inside[i] && (!zone || zone(cellX(i), cellY(i))) ? 1 : 0; l.left = l.total; l.used = true; }
 const MUD = { dark: '#35251a', mid: '#644630', light: '#8a6747', spec: 'rgba(255,232,196,.6)', film: '#8d7250', fa: .66 }, SNOW = { dark: '#7f9ea8', mid: '#d3e0e1', light: '#fbf8ef', spec: 'rgba(255,253,244,.95)', film: '#e2e8e2', fa: .74 };
-// 厚涂泥巴：深色托底 → 主体 → 亮面 → 高光，圆互相融成一片
+// thick mud: dark base → body → lit face → highlight, circles melting together
 function paintGoo(l, pal, zone, n) {
   const g = l.g, cells = []; for (let i = 0; i < inside.length; i++) if (inside[i] && (!zone || zone(cellX(i), cellY(i)))) cells.push(i);
   wipe(L.tmp); for (const i of cells) circ(L.tmp.g, cellX(i), cellY(i), 25, pal.film); blit(l, L.tmp, 'source-over', pal.fa);
@@ -443,7 +445,7 @@ function paintGoo(l, pal, zone, n) {
   for (let k = 0; k < n * 3; k++) { const i = pickOne(cells); circ(g, cellX(i) + R() * 20, cellY(i) + R() * 20, 1.2 + R() * 2.6, R() < .5 ? pal.dark : pal.light); }
   blit(l, L.mask, 'destination-in'); fillGrid(l, zone);
 }
-// 蒙了灰的车也要看得清外形：用遮罩错位相减，描一圈边
+// a dusty car must still read clearly: subtract offset masks to trace its outline
 function rimLine(l, col, zone) {
   const a = L.tmp, w = 7 * LS, c = mk(a.c.width, a.c.height), q = c.getContext('2d'); q.drawImage(L.mask.c, 0, 0); q.globalCompositeOperation = 'destination-in'; for (const [x, y] of [[w, 0], [-w, 0], [0, w], [0, -w]]) q.drawImage(L.mask.c, x, y);
   wipe(a); a.g.fillStyle = col; for (let i = 0; i < inside.length; i++) if (!zone || zone(cellX(i), cellY(i))) a.g.fillRect(cellX(i) - 13, cellY(i) - 13, 26, 26);
@@ -459,7 +461,7 @@ function buildWetFull() {
   }
   blit(L.wetFull, L.mask, 'destination-in');
 }
-// 在 (x,y) 擦掉半径 r；返回新清掉的格子数
+// wipe radius r at (x,y); returns the number of newly cleared cells
 function erase(l, x, y, r) {
   if (!l.used || l.fade) return 0;
   const g = l.g, b = BR[R() * 3 | 0]; g.globalCompositeOperation = 'destination-out'; put(g, b, x, y, r / 92); g.globalCompositeOperation = 'source-over';
@@ -470,7 +472,7 @@ function eachCell(x, y, r, fn) {
   for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const k = j * GW + i, dx = cellX(k) - x, dy = cellY(k) - y; if (dx * dx + dy * dy < r * r) fn(k); }
 }
 const nearCar = (x, y, r = 40) => { let ok = false; eachCell(x, y, r, i => { if (inside[i]) ok = true; }); return ok; };
-// 泡沫：先是一团会长大的泡泡，长好后烤进图层
+// foam: starts as growing bubbles, baked into the layer once grown
 const live = [];
 function addFoam(x, y, r, delay = 0) {
   if (!nearCar(x, y, 30)) return 0; const l = L.foam; l.used = true; l.fade = false; l.alpha = 1;
@@ -479,39 +481,31 @@ function addFoam(x, y, r, delay = 0) {
   if (L.oil.used) { L.oil.g.globalCompositeOperation = 'destination-out'; put(L.oil.g, BR[0], x, y, r * .8 / 92); L.oil.g.globalCompositeOperation = 'source-over'; }
   return n;
 }
-// 把整层画好的 full 在 (x,y) 揭开一块，边缘是不规则的泥点
+// uncover a patch of the finished layer full at (x,y) with irregular muddy edges
 function revealAt(l, full, x, y, r) {
   const g = l.g; g.save(); g.beginPath(); const o = R() * 9; for (let i = 0; i <= 30; i++) { const a = i / 30 * TAU, q = r * (.9 + .1 * Math.sin(a * 5 + o) + .06 * Math.sin(a * 9 + o * 2)); g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } for (let i = 0; i < 3; i++) { const a = R() * TAU, d = r * (1.05 + R() * .3), q = 4 + R() * 9; g.moveTo(x + Math.cos(a) * d + q, y + Math.sin(a) * d); g.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, q, 0, TAU); }
   g.clip(); g.clearRect(LX, LY, LW, LH); g.drawImage(full.c, LX, LY, LW, LH); g.restore(); l.used = true; l.fade = false; l.alpha = 1; l.total = insideN; eachCell(x, y, r * .9, i => { if (inside[i] && !l.grid[i]) { l.grid[i] = 1; l.left++; } });
 }
-/* ========== 7. 声音 ========== */
+/* ========== 7. sound ========== */
 const A = { ready: false, loops: {}, music: null };
 function audioInit() {
   if (A.ready || !Kit.ctx) return; A.ready = true; const c = Kit.ctx, buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = R() * 2 - 1;
   const mkLoop = (type, freq, q, extra) => { const n = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); n.buffer = buf; n.loop = true; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = 0; n.connect(f).connect(g).connect(Kit.out); n.start(); if (extra) { const o = c.createOscillator(), og = c.createGain(); o.type = 'triangle'; o.frequency.value = extra; og.gain.value = .25; o.connect(og).connect(g); o.start(); } return { g, f }; };
   A.loops = { gun: mkLoop('highpass', 2600, .4), shower: mkLoop('bandpass', 2100, .5), sponge: mkLoop('bandpass', 620, 2.2), towel: mkLoop('bandpass', 1300, 1), dryer: mkLoop('lowpass', 900, .6, 130), can: mkLoop('highpass', 4800, .7), drive: mkLoop('lowpass', 260, 1.2, 62) };
-  A.music = c.createGain(); A.music.gain.value = .5; A.music.connect(Kit.out); A.next = c.currentTime + .1; A.step = 0; setInterval(musicTick, 120);
+  Kit.music('wash');
 }
 const LV_VOL = { gun: .11, shower: .13, sponge: .28, towel: .05, dryer: .16, can: .1, drive: .3 };
 function loopVol(k, v) { const l = A.loops[k]; if (l) l.g.gain.setTargetAtTime(v * LV_VOL[k], Kit.ctx.currentTime, .05); }
-// 轻快的木琴小曲
-const CH = [[60, 64, 67], [57, 60, 64], [65, 69, 72], [67, 71, 74], [60, 64, 67], [64, 67, 71], [65, 69, 72], [67, 71, 74]], MEL = [[76, 0, 79, 0, 84, 0, 79, 76], [72, 0, 76, 0, 81, 0, 76, 0], [77, 0, 81, 84, 0, 81, 77, 0], [74, 0, 79, 0, 83, 79, 74, 0], [76, 79, 0, 84, 0, 88, 84, 0], [83, 0, 79, 0, 76, 0, 79, 0], [81, 0, 77, 0, 81, 84, 81, 77], [79, 0, 74, 0, 79, 0, 0, 0]];
-function note(m, t, d, v, type = 'sine') { const c = Kit.ctx, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = 440 * 2 ** ((m - 69) / 12); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(A.music); o.start(t); o.stop(t + d + .03); }
-function musicTick() {
-  const c = Kit.ctx; if (!c || c.state !== 'running') return; if (A.next < c.currentTime) A.next = c.currentTime + .05;
-  while (A.next < c.currentTime + .3) { const s = A.step++, bar = (s >> 3) % 8, i = s % 8, ch = CH[bar], t = A.next, soft = (s >> 6) % 3 === 2;
-    if (i % 4 === 0) note(ch[0] - 24, t, .4, .13, 'triangle'); if (i % 2 === 1) for (const m of ch) note(m, t, .16, .022, 'triangle'); const m = MEL[bar][i]; if (m && !soft) { note(m, t, .34, .06); note(m + 12, t, .12, .014); } A.next += .235; }
-}
 const popSnd = () => { const f = pickOne([523, 587, 659, 784, 880]); Kit.tone({ freq: f, to: f * 2.1, d: .07, v: .2 }); Kit.noise({ d: .03, v: .1, freq: 3400 }); };
 const squeak = up => { const f = 1050 + R() * 500; Kit.tone({ freq: up ? f : f * 1.35, to: up ? f * 1.4 : f, d: .09, v: .05, type: 'triangle' }); };
 const honk = car => { const h = CARS[car].horn; for (const t of [0, .2]) for (const f of h) Kit.tone({ freq: f, d: t ? .28 : .1, t, v: .09, type: 'square' }); };
 const shine = () => [1319, 1568, 2093, 2637].forEach((f, i) => Kit.tone({ freq: f, t: i * .055, d: .5, v: .09 }));
 
-/* ========== 8. 粒子 ========== */
+/* ========== 8. particles ========== */
 const PN = 420, pts = Array.from({ length: PN }, () => ({ on: false, k: 0, x: 0, y: 0, vx: 0, vy: 0, r: 0, life: 0, max: 1, c: '', rot: 0 })); let pi = 0;
 function emit(k, x, y, vx, vy, r, life, c = '') { const p = pts[pi = (pi + 1) % PN]; p.on = true; p.k = k; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.r = r; p.life = p.max = life; p.c = c; p.rot = R() * TAU; }
 const burst = (x, y, n, c) => { for (let i = 0; i < n; i++) { const a = R() * TAU, s = (120 + R() * 280) * V.s; emit(3, x, y, Math.cos(a) * s, Math.sin(a) * s, (14 + R() * 22) * V.s, .5 + R() * .5, c); } };
-const floats = [];   // 飘着的泡泡，可以戳
+const floats = [];   // floating bubbles that can be popped
 function addBubble(x, y, r) { if (floats.length < 26) floats.push({ x, y, r, t: R() * 9, vx: (R() - .5) * 40, vy: -30 - R() * 40, born: 0 }); }
 function popBubble(i) { const b = floats[i]; floats.splice(i, 1); popSnd(); emit(5, b.x, b.y, 0, 0, b.r, .28); for (let k = 0; k < 9; k++) { const a = k / 9 * TAU; emit(0, b.x + Math.cos(a) * b.r * .8, b.y + Math.sin(a) * b.r * .8, Math.cos(a) * 170, Math.sin(a) * 170 - 60, 4 + R() * 3, .5); } G.pops++; }
 function drawParts(g, dt) {
@@ -528,7 +522,7 @@ function drawParts(g, dt) {
   }
 }
 
-/* ========== 9. 画面布局与背景 ========== */
+/* ========== 9. layout and background ========== */
 const V = { W: 0, H: 0, s: 1, port: false, th: 0, gy: 0, fy: 0, cs: 1 }; let bg = null, bgT = null;
 const el = document.getElementById('c');
 const G = { scene: 'title', stage: '', lv: 0, L: LV[0], cfg: freshCfg('sedan'), tool: null, tab: 'color', x: 0, dir: 0, bounce: 0, t: 0, st: 0, idle: 0, hintN: 0, wrong: 0, mood: -1, squint: 0, look: [0, 0], blink: 0, pops: 0, party: 0, ang: 0, found: [], page: 0, albumPage: 0, ui: [], free: false, trayTools: [], flash: 0, sweep: -1, photo: null, egg: { duck: 0, bird: 0, sign: 0, roll: 0, cust: 0, soap: 0 }, zoom: null };
@@ -540,22 +534,22 @@ function layout() {
   V.win = [ax + 16 * s, ay + (V.port ? 190 : 96) * s, 176 * s, 200 * s]; V.want = V.port ? [ax + 230 * s, V.bar + 34 * s, 330 * s, 244 * s] : [V.win[0] + 186 * s, 48 * s, 246 * s, 190 * s]; V.shelf = [ax + aw - 206 * s, V.bar + (V.port ? 128 : 112) * s, 184 * s]; V.sign = [W * (V.port ? .5 : .615), (V.port ? 74 : 62) * s];
   paintBg(); rebuildUI();
 }
-function paintBg() { // 傍晚的洗车间：深青釉面砖，大窗外是起雾的山坡和低低的太阳
+function paintBg() { // wash bay in the evening: deep teal glazed tiles, misty hills and a low sun behind the big window
   const { W, H, s, fy } = V, k = Math.min(devicePixelRatio || 1, 2); bg = mk(W * k, H * k); const q = bg.getContext('2d'); q.scale(k, k); let sd = 11; const rnd = () => (sd = sd * 16807 % 2147483647) / 2147483647;
   q.fillStyle = lg(q, 0, 0, W * .3, fy, '#1b3c43', '#2b565a', '#234c50'); q.fillRect(0, 0, W, fy); const tw = 34 * s, th = 68 * s;
   for (let y = fy - th, j = 0; y > -th; y -= th, j++) for (let x = -(j % 2) * tw / 2; x < W; x += tw) { const v = rnd(); q.fillStyle = v < .5 ? `rgba(168,206,196,${v * .2})` : `rgba(4,22,28,${(v - .5) * .4})`; q.fill(P2(x + 1.5, y + 1.5, tw - 3, th - 3, 3 * s)); q.fillStyle = lg(q, x, y, x + tw, y + th * .7, `rgba(255,236,200,${.05 + v * .13})`, 'rgba(255,236,200,0)'); q.fill(P2(x + 3, y + 3, tw - 6, th * .5, 3 * s)); }
-  // 窗
+  // window
   const [ax, ay, aw, ah] = V.pane, bx = ax + aw, by = ay + ah; q.save(); q.shadowColor = 'rgba(4,18,22,.6)'; q.shadowBlur = 30 * s; q.fillStyle = '#14262a'; q.fill(P2(ax - 9 * s, ay - 9 * s, aw + 18 * s, ah + 18 * s, 8 * s)); q.restore(); q.save(); q.beginPath(); q.rect(ax, ay, aw, ah); q.clip();
   q.fillStyle = lg(q, 0, ay, 0, by, [0, '#7fa9a6'], [.26, '#c4c3a4'], [.5, '#f2c98d'], [.72, '#eda56b'], [1, '#d98a5c']); q.fillRect(ax, ay, aw, ah); const sx = ax + aw * .27, sy = ay + ah * .5; soft(q, sx, sy, aw * .46, ah * .85, '#ffe2a6', .9); soft(q, sx, sy, 130 * s, 130 * s, '#fff3cf', .95); 
   for (let i = 0; i < 6; i++) soft(q, ax + aw * rnd(), ay + ah * (.06 + rnd() * .3), (120 + rnd() * 160) * s, (8 + rnd() * 10) * s, '#ffdfb4', .42);
   for (const [b, amp, c, tr] of [[.6, .08, '#dba879', 0], [.7, .08, '#b9997a', 0], [.81, .07, '#7c8a75', 1], [.93, .05, '#456a66', 2]]) { q.beginPath(); q.moveTo(ax, by); const o = rnd() * 9; const f = x => ay + ah * (b - amp * Math.sin(x / (190 * s) + o) - amp * .4 * Math.sin(x / (71 * s) + o * 2)); for (let x = ax; x <= bx + 8; x += 8) q.lineTo(x, f(x)); q.lineTo(bx, by); q.fillStyle = lg(q, 0, ay + ah * (b - amp), 0, by, c, mix(c, '#f0cf9e', .34)); q.fill();
     if (tr) for (let i = 0; i < 15 * tr; i++) { const x = ax + rnd() * aw, y = f(x) + 5 * s, z = (12 + rnd() * 20) * s * (tr === 2 ? 1.25 : .8), cc = mix(c, rnd() < .5 ? '#1f4a49' : '#d6a565', .26); if (rnd() < .45) { q.fillStyle = cc; q.beginPath(); q.ellipse(x, y - z * 1.3, z * .38, z * 1.6, 0, 0, TAU); q.fill(); } else for (const [dx, dy, r] of [[0, -.9, .8], [-.5, -.5, .6], [.55, -.55, .62]]) circ(q, x + dx * z, y + dy * z, r * z, cc); soft(q, x - z * .3, y - z * 1.6, z * .7, z * .8, '#ffe3ab', .42); } }
   q.fillStyle = lg(q, 0, by - ah * .4, 0, by, 'rgba(250,216,164,0)', 'rgba(250,216,164,.5)'); q.fillRect(ax, ay, aw, ah); q.restore();
-  // 窗框：细钢条
+  // frame: slim steel bars
   const cols = V.port ? 4 : 6; q.fillStyle = '#1a2f33'; for (let i = 1; i < cols; i++) q.fillRect(ax + aw * i / cols - 3 * s, ay, 6 * s, ah); q.fillRect(ax, V.bar - 3.5 * s, aw, 7 * s); q.fillStyle = 'rgba(255,232,190,.5)'; for (let i = 1; i < cols; i++) q.fillRect(ax + aw * i / cols - 3 * s, ay, 1.6 * s, ah); q.fillRect(ax, V.bar - 3.5 * s, aw, 1.6 * s);
   part(q, P2(ax - 22 * s, by + 5 * s, aw + 44 * s, 17 * s, 3 * s), '#8d6340', { y0: by + 5 * s, y1: by + 24 * s, lo: .6 }); q.fillStyle = lg(q, 0, by + 22 * s, 0, by + 56 * s, 'rgba(4,18,22,.5)', 'rgba(4,18,22,0)'); q.fillRect(ax - 22 * s, by + 22 * s, aw + 44 * s, 34 * s);
   soft(q, W * .3, by, W * .5, ah * .8, '#ffdca0', .2);
-  // 地面：湿的石板，映着窗光
+  // floor: wet slabs reflecting the window
   q.fillStyle = lg(q, 0, fy, 0, H, '#53676a', '#3b5155', '#22373b'); q.fillRect(0, fy, W, H - fy); q.save(); q.beginPath(); q.rect(0, fy, W, H - fy); q.clip();
   for (let i = 0; i < cols; i++) { const x0 = ax + aw * i / cols + 5 * s, w = aw / cols - 10 * s, sk = 26 * s; for (const [e, a] of [[0, .2], [7 * s, .13], [16 * s, .08]]) { q.fillStyle = lg(q, 0, fy, 0, fy + 270 * s, `rgba(250,212,152,${a * (i < 3 ? 1.5 : .95)})`, 'rgba(250,212,152,0)'); q.beginPath(); q.moveTo(x0 - e, fy); q.lineTo(x0 + w + e, fy); q.lineTo(x0 + w + e + sk, H); q.lineTo(x0 - e + sk, H); q.fill(); } }
   q.strokeStyle = 'rgba(10,28,32,.32)'; q.lineWidth = 1.6 * s; for (let i = -9; i <= 9; i++) { q.beginPath(); q.moveTo(W / 2 + i * 128 * s, fy); q.lineTo(W / 2 + i * 236 * s, H); q.stroke(); } for (const y of [30, 82, 160, 270]) { q.beginPath(); q.moveTo(0, fy + y * s); q.lineTo(W, fy + y * s); q.stroke(); }
@@ -563,31 +557,31 @@ function paintBg() { // 傍晚的洗车间：深青釉面砖，大窗外是起�
   q.fillStyle = '#142a2e'; q.fillRect(0, fy - 13 * s, W, 13 * s); q.fillStyle = 'rgba(255,232,190,.28)'; q.fillRect(0, fy - 13 * s, W, 1.6 * s); q.fillStyle = lg(q, 0, fy, 0, fy + 26 * s, 'rgba(4,18,22,.5)', 'rgba(4,18,22,0)'); q.fillRect(0, fy, W, 26 * s);
   q.fillStyle = 'rgba(8,22,26,.75)'; q.fill(P2(W / 2 - 130 * s, V.gy + 14 * s, 260 * s, 12 * s, 6 * s)); for (let i = 0; i < 19; i++) { q.fillStyle = 'rgba(190,204,196,.3)'; q.fillRect(W / 2 - 121 * s + i * 13 * s, V.gy + 16 * s, 3 * s, 8 * s); }
   brush(q, 0, 0, W, H, 'source-atop', 1); q.save(); q.beginPath(); q.rect(ax, ay, aw, ah); q.clip(); q.globalCompositeOperation = 'lighter'; soft(q, sx, sy, aw * .4, ah * .8, '#ffb45c', .3); soft(q, sx, sy, 110 * s, 110 * s, '#ffcf80', .5); circ(q, sx, sy, 33 * s, '#fff2cc'); q.restore(); bgT = mk(bg.width, bg.height); const post = z => { const v = z.createRadialGradient(W * .42, H * .42, Math.min(W, H) * .4, W / 2, H / 2, Math.max(W, H) * .74); v.addColorStop(0, 'rgba(6,24,30,0)'); v.addColorStop(1, 'rgba(6,24,30,.55)'); z.fillStyle = v; z.fillRect(0, 0, W, H); }; { const z = bgT.getContext('2d'); z.drawImage(bg, 0, 0); z.scale(k, k); post(z); }
-  // 吊架和玻璃瓶
+  // hanging rack and glass bottles
   const [hx, hy, hw] = V.shelf; q.save(); q.translate(hx, hy); q.scale(s, s); const S = hw / s; line(q, new Path2D(`M6 ${(V.bar - hy) / s}V2M${S - 6} ${(V.bar - hy) / s}V2`), '#1a2f33', 3); part(q, rr(-8, 0, S + 16, 11, 3), '#9a6d47', { y0: 0, y1: 12, lo: .6 });
   for (const [x, c, h, w] of [[26, '#b9713a', 62, 15], [64, '#5f8f84', 48, 14]]) { const d = `M${x - w} -3V${-h + 14}Q${x - w} ${-h} ${x - 6} ${-h - 4}V${-h - 14}H${x + 6}V${-h - 4}Q${x + w} ${-h} ${x + w} ${-h + 14}V-3Q${x + w} 0 ${x + w - 4} 0H${x - w + 4}Q${x - w} 0 ${x - w} -3Z`; q.globalAlpha = .9; q.fillStyle = lg(q, x - w, 0, x + w, 0, mix(c, '#ffe6b0', .5), c, mix(c, '#0e2a33', .35)); q.fill(P(d)); q.globalAlpha = 1; part(q, rr(x - w + 1, -h * .55, w * 2 - 2, h * .3, 1), CREAM, { lw: 0 }); part(q, rr(x - 7, -h - 22, 14, 9, 3), '#2b393b', { lw: 0 }); line(q, `M${x - w + 5} ${-h + 16}V-8`, '#fff6e0', 2.4, .7); } q.restore(); post(q);
 }
 function P2(x, y, w, h, r) { return new Path2D(rrRaw(x, y, w, h, Math.min(r, w / 2, h / 2))); }
 function rrRaw(x, y, w, h, r) { return `M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`; }
-// 竖着的软毛滚刷：一段可以首尾相接的贴图，上下滚动
+// upright soft roller brushes: a looping texture that scrolls
 const roller = () => spr('roller', 120, 240, q => { for (let j = -1; j < 21; j++) for (let i = -10; i <= 10; i++) { const x = i * 5.6, y = -120 + j * 12 + Math.abs(i) * .9, c = (j + 40) % 10 < 5 ? '#34595c' : '#8d8f7c'; q.strokeStyle = mix(c, (i + 10) * 7 % 3 ? '#122a2e' : '#ffe9c4', .22); q.lineWidth = 6; q.beginPath(); q.moveTo(x * .86, y); q.quadraticCurveTo(x, y + 6, x * 1.02, y + 17); q.stroke(); } q.globalCompositeOperation = 'source-atop'; q.fillStyle = lg(q, -60, 0, 60, 0, [0, 'rgba(4,20,24,.6)'], [.34, 'rgba(255,234,196,.2)'], [.6, 'rgba(4,20,24,.12)'], [1, 'rgba(4,20,24,.74)']); q.fillRect(-60, -120, 120, 240); });
 function birdArt(q, fly, t) { part(q, 'M-28 6L-46 12L-26 -2Q-18 -20 2 -21Q22 -20 22 -4Q20 15 -2 16Q-18 16 -28 6Z', '#5a7f86', { y0: -22, y1: 17 }); part(q, 'M2 14Q22 12 21 -4Q10 -6 -2 4Z', '#d58d5c', { lw: 0 }); circ(q, 10, -10, 2.6, '#10191b'); part(q, 'M20 -9L31 -5L20 -3Z', '#2b393b', { lw: 0 }); const w = fly ? Math.sin(t * 26) * 26 : 5; part(q, new Path2D(`M-4 -4Q-18 ${-w - 4} -32 ${-w * .9}Q-22 9 -2 7Z`), '#456a72', { lw: 0 }); }
 function drawScene(dt) {
   const { W, H, s } = V, t = G.t, e = G.egg, title = G.scene === 'title'; g.drawImage(title ? bgT : bg, 0, 0, W, H); const [ax, ay, aw, ah] = V.pane;
-  // 顾客站在窗外看
+  // the customer watches from outside the window
   if (G.scene === 'play' && !G.free) { const [wx, wy, ww] = V.win, happy = e.cust > 0 || G.stage === 'party' || G.match, b = Math.abs(Math.sin(t * (happy ? 6 : 1.1))) * (happy ? 11 : 3) * s; g.save(); g.beginPath(); g.rect(ax, V.bar + 3 * s, aw, ay + ah - V.bar - 3 * s); g.clip(); put(g, folk(G.who, happy), wx + ww / 2, wy + 158 * s - b, s * 1.02); { const y0 = wy + 298 * s - b; g.save(); g.beginPath(); g.rect(ax, y0, aw, 200 * s); g.clip(); g.translate(0, y0); g.scale(1, 16); g.translate(0, -y0); put(g, folk(G.who, happy), wx + ww / 2, wy + 158 * s - b, s * 1.02); g.restore(); } g.fillStyle = 'rgba(255,240,206,.13)'; g.beginPath(); g.moveTo(wx + ww * .5, wy - 60 * s); g.lineTo(wx + ww * .8, wy - 60 * s); g.lineTo(wx + ww * .3, wy + 320 * s); g.lineTo(wx, wy + 320 * s); g.fill(); g.restore(); }
   if (title) { g.save(); g.beginPath(); g.rect(ax, ay, aw, ah); g.clip(); for (const [k, x, y] of [['rabbit', .09, .8], ['bear', .91, .78]]) put(g, folk(k, Math.sin(t * .9 + x * 9) > 0), ax + aw * x, ay + ah * y - Math.abs(Math.sin(t * 1.4 + x * 5)) * 5 * s, s * 1.0); g.restore(); }
-  // 吊灯：摸一下会晃、会亮
+  // pendant lamp: sways and lights up when touched
   { const [lx, ly] = V.sign, off = G.lampOff, sw = Math.sin(t * 3.2) * (e.sign > 0 ? e.sign * .16 : .012); g.save(); g.translate(lx, 0); g.rotate(sw); if (!off) { g.save(); g.globalCompositeOperation = 'lighter'; soft(g, 0, ly + 30 * s, 240 * s, 180 * s, '#ffd592', .3); g.restore(); } g.fillStyle = '#14262a'; g.fillRect(-1.5 * s, 0, 3 * s, ly - 26 * s); g.translate(0, ly); g.scale(s, s); oval(g, 0, 13, 17, 12, off ? '#8f9b94' : '#fff1c9'); part(g, 'M-9 -28H9L14 -16Q48 -6 54 14H-54Q-48 -6 -14 -16Z', '#a9523a', { y0: -28, y1: 15 }); oval(g, 0, 14, 54, 5, off ? '#5d3426' : '#ffdf9e'); g.restore(); }
   if (!title) { const [sx, sy, sw] = V.shelf; g.save(); g.translate(sx + sw - 38 * s, sy - Math.abs(Math.sin(e.duck * 9)) * 24 * s * (e.duck > 0 ? 1 : 0)); g.scale(s * .84, s * .84); topArt(g, 'duck'); g.restore(); }
   { let bx = V.bx, by = 0, f = e.bird > 0; const y0 = V.bar - 20 * s; if (f) { const k = 1 - e.bird / 7; if (k < .3) { bx += k / .3 * W * .7; by = -Math.sin(k / .3 * 2) * 40 * s; } else if (k < .75) bx = -999; else { const m = (k - .75) / .25; bx = lerp(-60, bx, ease(m)); by = Math.sin(m * 3.1) * 60 * s; } } V.bird = [bx, y0]; g.save(); g.translate(bx, y0 + by + (f ? 0 : Math.sin(t * 1.9) * 1)); g.scale(s, s); birdArt(g, f, t); g.restore(); }
   const sp = e.roll > 0 || G.stage === 'enter' || G.stage === 'leave' ? 260 : 14; G.rollA = ((G.rollA || 0) + dt * sp * s) % (240 * s); const rw = V.port ? 62 * s : 88 * s; for (const sd of [0, 1]) for (let y = -240 * s + G.rollA; y < V.gy - 10 * s; y += 240 * s) { const hh = Math.min(240 * s, V.gy - 10 * s - y); g.drawImage(roller(), 0, 0, 240, hh / (240 * s) * 480, (sd ? W - rw * .5 : -rw * .5), y, rw, hh); }
   if (R() < dt * 1.6) emit(4, R() * W, V.gy - R() * 60 * s, (R() - .5) * 16, -16 - R() * 18, (60 + R() * 70) * s, 4);
 }
-// 盖在车前面的斜光，让空气看得见
+// slanting light in front of the car makes the air visible
 function drawAir() { const { W, s } = V, t = G.t; g.save(); g.globalCompositeOperation = 'lighter'; for (let i = 0; i < 3; i++) { const x = W * (.12 + i * .19), a = .05 + Math.sin(t * .4 + i * 2) * .018; g.fillStyle = lg(g, 0, V.pane[1], 0, V.gy + 40 * s, `rgba(255,222,164,${a})`, 'rgba(255,222,164,0)'); g.beginPath(); g.moveTo(x, V.pane[1]); g.lineTo(x + 110 * s, V.pane[1]); g.lineTo(x + 420 * s, V.gy + 40 * s); g.lineTo(x + 240 * s, V.gy + 40 * s); g.fill(); } g.restore(); }
 
-/* ========== 10. 界面：奶油色纸片、细线图标 ========== */
+/* ========== 10. interface: cream paper and thin line icons ========== */
 function btnBase(q, r, c = CREAM) { circ(q, 0, 0, r + 9, rg(q, 0, 5, r + 9, [0, 'rgba(6,24,30,.5)'], [.82, 'rgba(6,24,30,.34)'], [1, 'rgba(6,24,30,0)'])); circ(q, 0, 0, r, lg(q, 0, -r, 0, r, mix(c, '#fffaf0', .5), c)); }
 const ln = (q, d, w = 4.4, c = TEAL) => line(q, d, c, w);
 const ICON = {
@@ -629,7 +623,7 @@ function rebuildUI() {
 }
 function freeSide() { const B = Math.max(80, 88 * V.s), x = V.W - B - 10, y = V.port ? V.gy - 640 * V.s : 100; add('fcar', x, y, B, B, 'icon', { ic: 'car' }); add('fphoto', x, y + B + 12, B, B, 'icon', { ic: 'album' }); }
 const uiAt = (x, y) => { for (let i = G.ui.length - 1; i >= 0; i--) { const u = G.ui[i]; if (x > u.x - 4 && x < u.x + u.w + 4 && y > u.y - 4 && y < u.y + u.h + 4) return u; } return null; };
-function photoCard(q, w, e) { // 相片，原点中心，宽 w
+function photoCard(q, w, e) { // photo, origin at the centre, width w
   const k = w / 260; q.save(); q.scale(k, k); for (let i = 3; i > 0; i--) { q.fillStyle = 'rgba(4,18,22,.14)'; q.fill(rr(-130 - i * 2, -125 + i * 3, 260 + i * 4, 250, 6)); } q.fillStyle = '#f7f0e1'; q.fill(rr(-130, -125, 260, 250, 5)); const d = rr(-116, -111, 232, 184, 2);
   clipDo(q, d, () => { if (e) { vignette(q, -116, -111, 232, 184, JSON.stringify(e).length % 4); q.save(); q.scale(.212, .212); q.translate(-505, -290); drawCar(q, e); q.restore(); brush(q, -116, -111, 232, 184, 'source-atop', .6); } else { q.fillStyle = '#c9c2ae'; q.fillRect(-116, -111, 232, 184); } });
   if (e) for (let i = 0; i < 3; i++) { star(q, (i - 1) * 26, 99, 8.5); q.fillStyle = AMBER; q.fill(); } q.restore();
@@ -651,7 +645,7 @@ function drawUI() {
     else if (u.kind === 'photo') { g.save(); g.translate(cx, cy); g.rotate(u.rot + pr * .4); if (!u.e) g.globalAlpha = .28; put(g, photoSpr(u.e), 0, 0, u.w / 262); g.restore(); }
   }
 }
-function drawToolBtn(u, cx, cy, pr) { // 该用的那件会被一束暖光托起来，别的退后
+function drawToolBtn(u, cx, cy, pr) { // the right tool is lifted by a warm beam, the rest step back
   const s = V.s, on = G.tool === u.tool, gl = glowing(u.tool), t = G.t, hy = u.h - 14 * s, dim = !G.free && !on && !gl && G.L.help >= 2 && G.stage !== 'enter'; u.sh = u.shake > 0 ? Math.sin(u.shake * 40) * 10 * s * u.shake : 0; if (u.shake > 0) u.shake -= .016;
   if (gl) soft(g, cx, cy, hy * .84, hy * .66, '#eaa84a', .75 + Math.sin(t * 4) * .2); if (on) { g.fillStyle = 'rgba(207,106,69,.13)'; g.fill(P(rrRaw(Math.round(cx - u.h * .56), Math.round(cy - hy / 2 + 2 * s), Math.round(u.h * 1.12), Math.round(hy), 20 * s))); }
   u.lift = lerp(u.lift || 0, gl ? 8 + Math.sin(t * 4) * 5 : on ? 4 : 0, .15); g.globalAlpha = on && G.held ? .25 : dim ? .4 : 1; put(g, toolSpr(u.tool), cx + u.sh, cy - u.lift * s, hy / 184 * (1 - pr) * (u.tool === 'sponge' || u.tool === 'towel' || u.tool === 'mudder' ? .98 : .94)); g.globalAlpha = 1;
@@ -663,7 +657,7 @@ function drawItemBtn(u, cx, cy, pr) {
   if (hint) soft(g, cx, cy, wd * .75, hy * .66, '#eaa84a', .8 + Math.sin(G.t * 5) * .2); if (sel) { g.fillStyle = 'rgba(207,106,69,.16)'; g.fill(P(rrRaw(Math.round(cx - wd / 2), Math.round(cy - hy / 2), Math.round(wd), Math.round(hy), 18 * s))); }
   itemArt(g, u, cx, cy - (hint ? 5 + Math.sin(G.t * 4) * 4 : sel ? 3 : 0) * s, k * (1 - pr));
 }
-// 一张小画：窗光里的一辆车（关卡卡片、相片共用底景）
+// a small picture: a car in the window light (shared by level cards and photos)
 function vignette(q, x, y, w, h, i = 0) { const c = [['#eec48f', '#8fada2'], ['#ecb78a', '#86a5a2'], ['#e9cb98', '#86a99c'], ['#efbd84', '#9caf97']][i % 4]; q.fillStyle = lg(q, 0, y, 0, y + h, c[1], c[0]); q.fillRect(x, y, w, h); soft(q, x + w * .28, y + h * .44, w * .55, h * .6, '#fff0cc', .85); q.fillStyle = mix(c[1], '#d9b98a', .35); q.beginPath(); q.moveTo(x, y + h * .66); q.bezierCurveTo(x + w * .3, y + h * .46, x + w * .5, y + h * .74, x + w, y + h * .52); q.lineTo(x + w, y + h); q.lineTo(x, y + h); q.fill(); q.fillStyle = lg(q, 0, y + h * .76, 0, y + h, '#6d7f7c', '#40565a'); q.fillRect(x, y + h * .77, w, h * .24); soft(q, x + w * .5, y + h * .87, w * .42, h * .06, '#0c2228', .7); }
 function drawDoor(u, st) {
   const { x, y, w, h, n } = u, s = V.s, pr = u.press > 0 ? 1 - Math.sin(u.press * 12) * .03 : 1;
@@ -674,7 +668,7 @@ function drawDoor(u, st) {
   const got = st && st[n] || 0; for (let i = 0; i < 3; i++) { star(g, x + 24 * s + i * 25 * s, y + h - 20 * s, 9.5 * s); g.fillStyle = i < got ? AMBER : 'rgba(36,71,76,.16)'; g.fill(); }
 }
 
-/* ========== 11. 流程 ========== */
+/* ========== 11. flow ========== */
 const carOX = () => G.x - 500 * V.cs, carOY = () => V.gy - 560 * V.cs + G.bounce;
 const toCar = (x, y) => [(x - carOX()) / V.cs, (y - carOY()) / V.cs], toScr = (x, y) => [carOX() + x * V.cs, carOY() + y * V.cs];
 const STAGETOOL = { foam: 'sponge', rinse: 'shower', dry: 'towel' };
@@ -701,13 +695,13 @@ function go(st) {
   if (st === 'leave') { honk(G.cfg.car); Kit.sfx.whoosh(); }
   rebuildUI();
 }
-function wantText(w) { const p = [`${FOLK[G.who][2]}想要${COL[w.color][1]}的车`]; if (w.st) p.push(`贴${CN[w.n || 1] === '二' ? '两' : CN[w.n || 1]}个${STK[w.st]}`); if (w.rim) p.push(RIMNAME[w.rim]); if (w.top) p.push(`车顶放${TOPS[w.top]}`); return p.join('，') + '！'; }
+function wantText(w) { const p = [`${FOLK[G.who][2]}来啦，想要${COL[w.color][1]}的车`]; if (w.st) p.push(`贴${CN[w.n || 1] === '二' ? '两' : CN[w.n || 1]}个${STK[w.st]}`); if (w.rim) p.push(RIMNAME[w.rim]); if (w.top) p.push(`车顶放${TOPS[w.top]}`); return p.join('，') + '！'; }
 function stageDone(line) { Kit.sfx.win(); G.joyT = 1.1; G.hop = 1; const [x, y] = toScr(500, 330); burst(x, y, 16); if (line) Kit.say(line); }
-// 顾客的要求完成了几样
+// how much of the customer's order is done
 function wants() { const w = G.L.want, c = G.cfg; if (!w) return []; const r = [{ tab: 'color', it: w.color, ok: !L.old.used && c.color === COL[w.color][0] }]; if (w.st) r.push({ tab: 'sticker', it: w.st, n: w.n || 1, ok: c.st.filter(s => s.k === w.st).length === (w.n || 1) }); if (w.rim) r.push({ tab: 'rim', it: w.rim, ok: c.rim === w.rim }); if (w.top) r.push({ tab: 'top', it: w.top, ok: c.top === w.top }); return r; }
 const needTab = k => G.stage === 'decor' && G.L.want && G.tab !== k && wants().some(w => w.tab === k && !w.ok);
 function checkMatch() { if (!G.L.want || G.free) return; const m = wants().every(w => w.ok); G.itemHint = null; if (m && !G.match) { G.match = true; Kit.sfx.win(); Kit.say('就是这样！太喜欢啦！'); G.egg.cust = 2; G.hop = 1; } else if (!m) { G.match = false; } rebuildUI(); }
-// 混色时真正该点的那罐：先红后蓝这样一步步来
+// the can to tap next when mixing: red first, then blue, step by step
 function mixStep(target) { const cur = colKey(G.cfg.color), rec = Object.keys(MIX).find(k => MIX[k] === target); if (!G.L.mix || !rec) return target; const [a, b] = rec.split('+'); return cur === a ? b : a; }
 function hintWant() { const w = wants().find(w => !w.ok); if (!w) return; if (G.tab !== w.tab) { G.tab = w.tab; G.tool = null; } G.itemHint = w.tab === 'color' ? mixStep(w.it) : w.it; rebuildUI(); return w; }
 function pressDone() {
@@ -725,19 +719,19 @@ function takePhoto() {
 }
 function setColor(key) { G.cfg.color = COL[key][0]; wipe(L.old); buildBody(); }
 function flattenPaint() { if (L.old.used) { wipe(L.old); G.squint = 0; } }
-function startPaint(key) { // 选了一罐漆
+function startPaint(key) { // a can of paint was chosen
   const cur = colKey(G.cfg.color) || 'none', res = G.L.mix && !G.free ? mixOf(cur, key) : key; G.tool = 'can'; G.canKey = key; G.canRes = res; G.canC = COL[key][0]; G.itemHint = null; Kit.tone({ freq: 900, d: .04, v: .15, type: 'square' }); Kit.tone({ freq: 700, d: .04, v: .15, t: .09, type: 'square' }); if (!(G.L.mix && !G.free)) Kit.say(COL[key][1] + '！'); G.idle = 0;
 }
 function beginOld() { if (L.old.used || G.cfg.color === COL[G.canRes][0]) return L.old.used; blit(L.old, L.body); G.cfg.color = COL[G.canRes][0]; G.pend = [G.canKey, G.canRes]; buildBody(); fillGrid(L.old); return true; }
 function placeSticker(k, x, y) { const c = G.cfg, car = CARS[c.car]; if (c.st.length >= 14) c.st.shift(); if (x == null) { const f = car.spots.find(([a, b]) => !c.st.some(s => Math.hypot(s.x - a, s.y - b) < 50) && !c.hide.some((_, i) => Math.hypot(car.hides[i][0] - a, car.hides[i][1] - b) < 56)); [x, y] = f || [car.spots[0][0] + (R() - .5) * 200, car.spots[0][1] + (R() - .5) * 60]; } const s = { k, x: Math.round(x), y: Math.round(y) }; c.st.push(s); G.stPop = [s, 1]; Kit.sfx.snap(); const p = toScr(s.x, s.y); burst(p[0], p[1], 7); return s; }
-function applyItem(tab, it, x, y) { // x,y 有值表示拖到车上的位置
+function applyItem(tab, it, x, y) { // x,y are set when it was dragged onto the car
   G.idle = 0; if (tab === 'sticker') { placeSticker(it, x, y); Kit.say(STK[it] + '！'); }
   if (tab === 'rim') { G.cfg.rim = it; G.spin = 1; Kit.sfx.snap(); Kit.sfx.whoosh(); for (const w of CARS[G.cfg.car].wheels) { const p = toScr(w[0], w[1]); burst(p[0], p[1], 5); } Kit.say(RIMNAME[it] + '！'); }
   if (tab === 'top') { G.cfg.top = it; G.topDrop = 1; Kit.sfx.pop(); Kit.say(TOPS[it] + '！'); } G.joyT = .7; checkMatch();
 }
 
-/* ---------- 工具在车上起作用 ---------- */
-// TOOLR 工具半径（车坐标）；LAST 剩这么多就自动收尾。按手指 600px/秒，每阶段约 8 到 12 秒
+/* ---------- tools at work on the car ---------- */
+// TOOLR tool radius (car space); LAST finish automatically when this little is left. At 600 px/s each stage takes about 8 to 12 s
 const TOOLR = 48, LAST = .05;
 function useTool(k, px, py) {
   const [x, y] = toCar(px, py), s = V.s, near = nearCar(x, y, 60), T = G.free ? 74 : TOOLR; let n = 0;
@@ -756,7 +750,7 @@ function slipCheck(k, x, y) { const o = k === 'gun' ? L.snow : L.mud; let hit = 
 const strokeTo = (p, x, y) => { const d = Math.hypot(x - p.x, y - p.y), n = Math.max(1, Math.min(14, Math.ceil(d / (26 * V.cs + 4)))); for (let i = 1; i <= n; i++) useTool(G.tool, lerp(p.x, x, i / n), lerp(p.y, y, i / n) - lift()); if (G.tool === 'towel') { p.d = (p.d || 0) + d; if (p.d > 85) { p.d = 0; squeak(x > p.x); } } if (G.tool === 'sponge') { p.d = (p.d || 0) + d; if (p.d > 120) { p.d = 0; Kit.tone({ freq: 260 + R() * 160, to: 420 + R() * 200, d: .06, v: .07 }); } } G.speed = Math.min(1, G.speed + d / 90); };
 const lift = () => 26 * V.s;
 
-/* ---------- 触摸 ---------- */
+/* ---------- touch ---------- */
 const ptr = new Map();
 function pickTool(u) {
   const k = u.tool, ok = G.free || rightTools().includes(k); u.press = .26; G.idle = 0;
@@ -777,7 +771,7 @@ function nextUp() { audioInit(); const st = stars(); let n = LV.findIndex((_, i)
 function eggAt(x, y) {
   const s = V.s, e = G.egg, hit = (a, b, w, h) => x > a && x < a + w && y > b && y < b + h, [sx, sy, sw] = V.shelf;
   if (G.scene === 'title') return 0; if (hit(V.bird[0] - 46, 0, 92, 80 * s + 16) && e.bird <= 0) { e.bird = 7; for (let i = 0; i < 3; i++) Kit.tone({ freq: 2200, to: 3100, d: .07, t: i * .11, v: .1 }); return 1; }
-  if (hit(sx + sw - 96 * s, sy - 100 * s, 110 * s, 116 * s)) { e.duck = .7; for (const t of [0, .16]) Kit.tone({ freq: 620, to: 430, d: .1, t, v: .13, type: 'sawtooth' }); return 1; }
+  if (hit(sx + sw - 96 * s, sy - 100 * s, 110 * s, 116 * s)) { e.duck = .7; Kit.cry('duck'); return 1; }
   if (hit(sx - 10 * s, sy - 100 * s, sw - 80 * s, 116 * s)) { for (let i = 0; i < 5; i++) addBubble(sx + 40 * s + R() * 40 * s, sy - 90 * s, (14 + R() * 20) * Math.max(.8, s)); Kit.sfx.pop(); return 1; }
   if (G.scene === 'play' && !G.free && hit(V.win[0], V.win[1], V.win[2], V.win[3])) { e.cust = 1.4; Kit.tone({ freq: 500, to: 800, d: .12, v: .15, type: 'triangle' }); Kit.tone({ freq: 700, to: 1000, d: .14, t: .14, v: .15, type: 'triangle' }); if (G.L.want && G.stage === 'decor') Kit.say(wantText(G.L.want)); return 1; }
   if (Math.abs(x - V.sign[0]) < 74 * s && y < V.sign[1] + 60 * s && G.scene === 'play') { e.sign = 2; G.lampOff = !G.lampOff; Kit.tone({ freq: G.lampOff ? 500 : 900, d: .04, v: .2, type: 'square' }); Kit.tone({ freq: 1568, d: .4, v: .06, t: .05 }); return 1; }
@@ -800,7 +794,7 @@ el.addEventListener('pointerdown', e => {
 });
 el.addEventListener('pointermove', e => {
   const p = ptr.get(e.pointerId); if (!p) return; const x = e.clientX, y = e.clientY;
-  // 从窗户、小动物身上起笔再滑到车上，也算在洗车
+  // starting on a window or an animal and sliding onto the car also counts as washing
   if (p.mode === 'none' && G.scene === 'play' && nearCar(...toCar(x, y - lift()), 34)) { const r = rightTools(); if (!G.tool && r.length && G.L.help >= 2) { G.tool = r[0]; Kit.sfx.tap(); } if (G.tool && !['enter', 'leave', 'photo', 'party'].includes(G.stage)) p.mode = 'tool'; }
   if (p.mode === 'tool' && G.tool) { G.held = true; if (y < V.H - V.th - 6 || !uiAt(x, y)) strokeTo(p, x, y); }
   for (let i = floats.length - 1; i >= 0; i--) if (floats[i].born > .5 && Math.hypot(floats[i].x - x, floats[i].y - y) < floats[i].r + 6) popBubble(i);
@@ -814,17 +808,17 @@ function up(e, cancel) {
 }
 el.addEventListener('pointerup', e => up(e, false)); el.addEventListener('pointercancel', e => up(e, true)); addEventListener('blur', () => { ptr.clear(); G.held = false; });
 
-/* ========== 12. 每帧更新 ========== */
+/* ========== 12. every frame ========== */
 const toolPos = { x: 0, y: 0, tilt: 0 };
 function update(dt) {
   G.t += dt; G.st += dt; G.speed = Math.max(0, (G.speed || 0) - dt * 4); const e = G.egg; for (const k in e) if (e[k] > 0) e[k] -= dt; G.hop = Math.max(0, (G.hop || 0) - dt * 1.6); G.joyT = Math.max(0, (G.joyT || 0) - dt); G.squint = Math.max(0, G.squint - dt * 2.5); G.flash = Math.max(0, G.flash - dt * 2.2); G.topDrop = Math.max(0, (G.topDrop || 0) - dt * 2); G.spin = Math.max(0, (G.spin || 0) - dt * .9); if (G.stPop) { G.stPop[1] -= dt * 3; if (G.stPop[1] <= 0) G.stPop = null; }
   G.blink = (G.t % 3.7) < .16 ? Math.sin((G.t % 3.7) / .16 * Math.PI) : 0; G.bounce = -Math.abs(Math.sin(G.hop * Math.PI * 2)) * 20 * V.s * G.hop + 0;
-  // 音量跟着手走
+  // volume follows the hand
   if (A.ready) for (const k in A.loops) if (k !== 'drive') loopVol(k, G.held && G.tool === k ? (k === 'sponge' || k === 'towel' ? G.speed : 1) : 0);
   if (A.ready) loopVol('drive', G.stage === 'enter' || G.stage === 'leave' ? 1 : 0);
-  // 按住不动也继续冲
+  // holding still keeps spraying
   if (G.held && G.tool && G.scene === 'play') for (const p of ptr.values()) if (p.mode === 'tool' && p.y < V.H - V.th - 6 && G.tool !== 'sponge' && G.tool !== 'mudder' && G.tool !== 'towel') { p.acc = (p.acc || 0) + dt; if (p.acc > .045) { p.acc = 0; useTool(G.tool, p.x, p.y - lift()); } }
-  // 泡沫长大后烤进图层
+  // bake grown foam into the layer
   for (let i = live.length - 1; i >= 0; i--) { const f = live[i]; const was = f.t; f.t += dt; if (was < 0 && f.t >= 0 && R() < .4) popSnd(); if (f.t > .26) { put(L.foam.g, puff(f.k), f.x, f.y, f.s); live.splice(i, 1); } }
   for (const k of ERASE) { const l = L[k]; if (l.fade) { l.alpha -= dt * 2; if (l.alpha <= 0) wipe(l); } }
   for (const b of floats) { b.born += dt; b.t += dt; b.x += (b.vx + Math.sin(b.t * 1.7) * 26) * dt; b.y += b.vy * dt; } for (let i = floats.length - 1; i >= 0; i--) if (floats[i].y < -60) floats.splice(i, 1);
@@ -836,8 +830,8 @@ function suspension(dt) {
   const vx = dt ? (G.x - (G.px ?? G.x)) / dt / V.cs : 0, ac = dt ? clamp((vx - (G.pvx || 0)) / dt, -5000, 5000) : 0; G.px = G.x; G.pvx = vx; G.pitch ||= 0; G.pv ||= 0; G.sag ||= 0; G.sv ||= 0;
   G.pv += (-110 * G.pitch - 8 * G.pv - ac * .0011) * dt; G.pitch = clamp(G.pitch + G.pv * dt, -.045, .045); const rest = G.scene === 'play' ? Math.max(0, -G.mood) * 9 : 0; G.sv += (-190 * (G.sag - rest) - 9 * G.sv) * dt; G.sag = clamp(G.sag + G.sv * dt, -12, 16); if (G.bounce === 0 && G.wasUp) G.sv += 130; G.wasUp = G.bounce < -3;
 }
-// 车身分五段，每段弄干净就“叮”一声闪一下
-// 部位：0 车窗 1 车头 2 车尾 3 车门 4 后轮 5 前轮。belt 窗线高度，nose 车头起点，mid 车尾和车门的分界，win 车窗左右范围
+// the body has five sections; each rings and flashes once it is clean
+// sections: 0 windows 1 front 2 rear 3 doors 4 rear wheel 5 front wheel. belt window line, nose start of the front, mid border between rear and doors, win window range
 const ZONES = { sedan: { belt: 308, nose: 687, mid: 380 }, fire: { belt: 348, nose: 687, mid: 380 }, digger: { belt: 305, nose: 590, mid: 346, win: [340, 590], low: 455 }, police: { belt: 304, nose: 682, mid: 380 }, bus: { belt: 316, nose: 692, mid: 380 }, trash: { belt: 290, nose: 673, mid: 370 }, train: { belt: 326, nose: 548, mid: 300 }, plane: { belt: 240, nose: 734, mid: 428, win: [440, 720] } };
 const wheelMid = car => car.wheels.reduce((a, w) => a + w[0], 0) / car.wheels.length;
 function zoneOf(x, y) {
@@ -845,7 +839,7 @@ function zoneOf(x, y) {
   if (z.low && y > z.low || car.wheels.some(w => Math.hypot(x - w[0], y - w[1]) < w[2] + 10)) return x < wheelMid(car) ? 4 : 5;
   if (x > z.nose) return 1; if (y < z.belt && (!z.win || x > z.win[0] && x < z.win[1])) return 0; return x < z.mid ? 2 : 3;
 }
-// 一个部位只剩零星几点就替孩子收干净，“叮”一声闪一下
+// when only specks remain in a section, finish it for the child with a chime and a flash
 function sections() {
   const ls = G.stage === 'dirt' ? [L.mud, L.snow] : G.stage === 'rinse' ? [L.foam] : G.stage === 'dry' ? [L.wet] : null; if (!ls || G.free || live.length) return;
   const on = ls.filter(l => l.used && !l.fade), n = [0, 0, 0, 0, 0, 0], key = G.stage + G.lv + G.cfg.car; if (!on.length) return;
@@ -857,7 +851,7 @@ function sections() {
     const f = [1047, 1175, 1319, 1568, 1760, 2093][5 - G.sec.filter(Boolean).length]; G.secI = z; G.secT = 1; G.quiet = 0; Kit.tone({ freq: f, d: .5, v: .16 }); Kit.tone({ freq: 2 * f, d: .3, v: .05, t: .03 }); const p = toScr(sx / c, sy / c); burst(p[0], p[1], 6); if (z > 3) G.hop = Math.max(G.hop || 0, .3); return;
   }
 }
-// 快做完时，剩下的地方一闪一闪；一会儿没擦到，再在最大的一块上画圈
+// near the end the remaining spots twinkle; if they are still missed, the largest one gets a ring
 const restLayer = () => G.free || G.auto || G.dryT > 0 ? null : G.stage === 'dirt' ? ['mud', 'snow'].map(k => L[k]).find(l => l.used && !l.fade && (!TOOL[G.tool]?.layer || L[TOOL[G.tool].layer] === l)) : G.stage === 'dry' ? L.wet : ['foam', 'rinse'].includes(G.stage) ? L.foam : G.stage === 'decor' && L.old.used ? L.old : null;
 function drawRest() {
   const l = restLayer(); if (!l || l.fade || !l.used) return; const add = G.stage === 'foam', left = add ? 1 - l.left / insideN : l.left / l.total; if (left > .25 || left <= 0) return;
@@ -874,13 +868,13 @@ function playStep(dt) {
   if (st === 'rinse' && L.foam.used && !L.foam.fade && !live.length && L.foam.left <= insideN * LAST) { L.foam.fade = true; stageDone(); go('dry'); }
   if (st === 'dry') { if (L.wet.used && !L.wet.fade && L.wet.left <= L.wet.total * LAST) { L.wet.fade = true; G.tool = null; G.held = false; shine(); G.sweep = 0; G.joyT = 1.6; Kit.say('哇，亮晶晶！'); for (let i = 0; i < 12; i++) { const p = toScr(120 + R() * 780, 200 + R() * 260); emit(3, p[0], p[1], 0, 0, (30 + R() * 34) * V.s, .6 + R() * .8); } G.dryT = 1.7; } if (G.dryT > 0 && (G.dryT -= dt) <= 0) go('decor'); }
   if (st === 'free') { for (const k of ['mud', 'foam', 'wet']) { const l = L[k]; if (l.used && !l.fade && l.left <= insideN * .02 && !(k === 'foam' && live.length)) { l.fade = true; if (k === 'wet') { shine(); G.sweep = 0; G.joyT = 1; } } } }
-  if (L.old.used && !L.old.fade && L.old.left <= L.old.total * .1) { L.old.fade = true; G.joyT = 1; G.sweep = 0; shine(); if (G.L.mix && !G.free) { const [k, r] = G.pend; if (k !== r) Kit.say(`变成${COL[r][1]}啦！`); else Kit.say(COL[r][1] + '！'); } G.held = false; G.tool = null; G.chk = 1; G.hop = 1; }
+  if (L.old.used && !L.old.fade && L.old.left <= L.old.total * .1) { L.old.fade = true; G.joyT = 1; G.sweep = 0; shine(); if (G.L.mix && !G.free) { const [k, r] = G.pend; if (k !== r) Kit.say(`变成，${COL[r][1]}！`); else Kit.say(COL[r][1] + '！'); } G.held = false; G.tool = null; G.chk = 1; G.hop = 1; }
   if (G.chk && !L.old.used) { G.chk = 0; checkMatch(); }
   if (st === 'photo' && G.st > 1.5) go('party');
   if (st === 'party') { G.party = Math.min(1, G.party + dt * .8); partyFx(dt); if (G.st > 12) go('leave'); }
   if (st === 'leave') { const k = G.st; if (G.party < 1 && !G.free) G.party = Math.min(1, G.party + dt * 3); const v = k * k * 900 * cs * (car.rail ? 1.7 : 1); G.x = mid + v; G.ang += dt * (4 + k * 14); if (car.fly) G.bounce = -(Math.max(0, k - .7) ** 2) * 330 * V.s; if (R() < dt * 30) emit(R() < .5 ? 4 : 3, G.x - 440 * cs, V.gy - 60 * V.s + G.bounce, -60, -30, 40 * V.s, .7); if (G.x > V.W + 700 * cs) { if (G.free) { const id = ORDER[(ORDER.indexOf(G.cfg.car) + 1) % 8]; startFree(id); } else if (G.L.rand) startLevel(-1, randomLevel()); else startLevel((G.lv + 1) % LV.length); } }
   if (G.spin > 0) G.ang += dt * 16 * G.spin;
-  // 眼睛看手指
+  // the eyes follow the finger
   let lx = Math.sin(G.t * .7) * .5, ly = 0; for (const p of ptr.values()) { const e = toScr(car.eyes[0][0], car.eyes[0][1]), d = Math.hypot(p.x - e[0], p.y - e[1]) || 1; lx = (p.x - e[0]) / d; ly = (p.y - e[1]) / d; } G.look[0] = lerp(G.look[0], lx, Math.min(1, dt * 8)); G.look[1] = lerp(G.look[1], ly, Math.min(1, dt * 8));
   if (G.photo) { G.photo.t += dt; if (G.photo.t > 1.9) G.photo = null; }
   hintStep();
@@ -893,7 +887,7 @@ function partyFx(dt) {
   if (c === 'fire' && G.party > .6) { const p = toScr(...car.tip(a)); for (let i = 0; i < 6; i++) emit(0, p[0], p[1], (260 + R() * 160) * s, (-300 - R() * 120) * s, (6 + R() * 6) * s, 1.6); } if (c === 'trash' && G.party > .7 && R() < dt * 12) { const p = toScr(...car.tip(a)); emit(6, p[0], p[1], (R() - .5) * 320 * s, (-380 - R() * 160) * s, 26 * s, 1.8, pickOne(['flower', 'heart', 'star'])); }
   if (c === 'plane' && R() < dt * 14) emit(4, G.x + 380 * V.cs, V.gy - 260 * V.cs, -260, 0, 50 * s, .8); if (c === 'sedan' && R() < dt * 5) emit(6, G.x - 60 * V.cs + (R() - .5) * 200 * s, V.gy - 430 * V.cs, (R() - .5) * 160, -260 * s, 20 * s, 1.3, 'heart'); if (R() < dt * 3) { const p = toScr(100 + R() * 800, 180 + R() * 280); emit(3, p[0], p[1], 0, 0, (24 + R() * 30) * s, .7); }
 }
-/* ---------- 示范小手 ---------- */
+/* ---------- demo hand ---------- */
 function hintStep() {
   const h = G.L.help, st = G.stage; if (G.free || !['dirt', 'foam', 'rinse', 'dry', 'decor'].includes(st) || G.auto || G.dryT > 0) { G.hand = 0; return; }
   const wait = G.hintN === 0 && h === 3 ? .8 : G.hintN === 0 && h === 2 && st !== 'decor' ? 3 : 6; if (ptr.size) { G.hand = 0; G.idle = Math.min(G.idle, wait - 1.5); if (![...ptr.values()].some(p => p.mode === 'tool')) return; }
@@ -909,7 +903,7 @@ function drawHand(dt) {
   g.save(); g.globalAlpha = clamp(Math.min(t * 5, (len - t) * 4), 0, 1); if (u && t > .9 && u.id !== 'done') { g.save(); g.globalAlpha *= .85; if (u.kind === 'tool') put(g, toolSpr(u.tool), x, y - 26 * s, s * .8); else itemArt(g, u, x, y - 26 * s, s * .8); g.restore(); } if (dn) { g.strokeStyle = '#fff'; g.lineWidth = 5 * s; g.beginPath(); g.arc(x, y, 24 * s, 0, TAU); g.stroke(); } put(g, handSpr, x + 12 * s, y + 74 * s - (dn ? 6 : 0) * s, s * (dn ? .96 : 1.04)); g.restore();
 }
 
-/* ========== 13. 画车与工具 ========== */
+/* ========== 13. drawing the car and tools ========== */
 const face = { mood: 0, joy: false, lx: 0, ly: 0, blink: 0, squint: 0, glow: 0 };
 const lay = l => { if (!l.used) return; g.globalAlpha *= clamp(l.alpha, 0, 1); g.drawImage(l.c, LX, LY, LW, LH); };
 const dl = l => { const a = g.globalAlpha; lay(l); g.globalAlpha = a; };
@@ -959,14 +953,14 @@ function drawHeld(dt) {
   else { g.translate(cx, cy - 8 * s); g.rotate(toolPos.tilt); g.scale(sc * (1 + G.speed * .06), sc * (1 - G.speed * .07)); g.save(); g.globalAlpha = .28; oval(g, 6, 40, 72, 34, '#08222a'); g.restore(); put(g, toolSpr(k), 0, 0, 1); }
   g.restore();
 }
-function drawWant() { // 顾客画的“我想要这样”
+function drawWant() { // the customer's drawing of what they want
   if (G.scene !== 'play' || G.stage !== 'decor' || !G.L.want) return; const [x, y, w, h] = V.want, s = V.s, k = back(clamp(G.st * 2.5, 0, 1)), W0 = G.L.want;
   if (!G.wantSpr) { const c = freshCfg(G.cfg.car); c.color = COL[W0.color][0]; if (W0.rim) c.rim = W0.rim; if (W0.top) c.top = W0.top; const sp = CARS[c.car].spots; for (let i = 0; i < (W0.st ? W0.n || 1 : 0); i++) c.st.push({ k: W0.st, x: sp[i][0], y: sp[i][1] }); const q = mk(500, 264), qg = q.getContext('2d'); qg.scale(.47, .47); qg.translate(30, -18); drawCar(qg, c); q.w = 250; q.h = 132; G.wantSpr = q; }
   g.save(); g.translate(x + w / 2, y + h * .5); g.rotate(-.018); g.scale(k, k); g.translate(-x - w / 2, -y - h * .5); paper(x, y, w, h, 7 * s, 1); part(g, P2(x + w / 2 - 26 * s, y - 9 * s, 52 * s, 18 * s, 2 * s), '#cdb98c', { lw: 0 }); g.save(); g.clip(P2(x + 10 * s, y + 12 * s, w - 20 * s, h * .64, 3 * s)); vignette(g, x + 10 * s, y + 12 * s, w - 20 * s, h * .64, 0); g.restore();
   put(g, G.wantSpr, x + w / 2, y + h * .375, Math.min(w / 270, h * .64 / 132)); const ws = wants(), d = Math.min(w / ws.length, 62 * s); ws.forEach((q, i) => { const cx = x + w / 2 + (i - (ws.length - 1) / 2) * d, cy = y + h - 30 * s, r = 23 * s; circ(g, cx, cy, r, q.ok ? 'rgba(84,133,111,.28)' : 'rgba(36,71,76,.1)'); if (q.tab === 'color') { const m = Object.keys(MIX).find(k => MIX[k] === q.it); if (G.L.mix && m && (G.doneTry || G.hintN > 1 || G.L.help > 0)) { const [a, b] = m.split('+'); circ(g, cx - 7 * s, cy, 12 * s, COL[a][0]); g.globalAlpha = .85; circ(g, cx + 7 * s, cy, 12 * s, COL[b][0]); g.globalAlpha = 1; } else circ(g, cx, cy, 15 * s, COL[q.it][0] === 'rainbow' ? lg(g, cx - 15 * s, 0, cx + 15 * s, 0, ...RB) : COL[q.it][0]); } else if (q.tab === 'sticker') { put(g, sticker(q.it), cx, cy, .36 * s); if (q.n > 1) { circ(g, cx + 17 * s, cy - 15 * s, 11 * s, CORAL); g.fillStyle = '#fff'; g.font = `600 ${16 * s}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(q.n, cx + 17 * s, cy - 14 * s); } } else if (q.tab === 'rim') wheel(g, cx, cy, 18 * s, q.it, 0); else { g.save(); g.translate(cx, cy + 14 * s); g.scale(.34 * s, .34 * s); topArt(g, q.it); g.restore(); }
     if (q.ok) { line(g, new Path2D(`M${cx - 9 * s} ${cy + 2 * s}L${cx - 2 * s} ${cy + 9 * s}L${cx + 12 * s} ${cy - 9 * s}`), '#f4ecdc', 9 * s); line(g, new Path2D(`M${cx - 9 * s} ${cy + 2 * s}L${cx - 2 * s} ${cy + 9 * s}L${cx + 12 * s} ${cy - 9 * s}`), '#3f7a62', 4.6 * s); } }); g.restore();
 }
-/* ---------- 标题 ---------- */
+/* ---------- title ---------- */
 const titleSpr = () => spr('title', 860, 150, q => { q.font = `500 78px ${FONT}`; q.textAlign = 'center'; q.textBaseline = 'middle'; [...'泡泡洗车店'].forEach((c, i) => { const x = (i - 2) * 118; q.fillStyle = 'rgba(255,246,224,.55)'; q.fillText(c, x + .5, 2); q.fillStyle = '#23484d'; q.fillText(c, x, 0); }); }, 2);
 function initTitle() { setupCar(Object.assign(freshCfg('sedan'), { st: [] })); G.mood = 1; for (const [x, y, s] of [[330, 226, .5], [380, 200, .62], [450, 188, .66], [520, 192, .5], [100, 340, .6], [160, 318, .66], [230, 306, .5], [82, 396, .5], [84, 450, .5], [560, 480, .5], [500, 488, .4], [610, 488, .4], [300, 300, .36]]) put(L.foam.g, puff(R() * PUFFS | 0), x, y, s); L.foam.used = true; }
 function render(dt) {
@@ -987,11 +981,11 @@ function render(dt) {
 initTitle(); rebuildUI();
 Kit.loop(dt => { update(dt); render(dt); });
 
-/* ========== 14. 测试口 ========== */
+/* ========== 14. test hooks ========== */
 window.__test = {
   G, L, V, CARS, LV, ZONES, state: () => ({ scene: G.scene, stage: G.stage, lv: G.lv, tool: G.tool, progress: progress(), match: G.match, tab: G.tab, color: colKey(G.cfg.color), stickers: G.cfg.st.length, rim: G.cfg.rim, top: G.cfg.top }),
   goto: startLevel, free: startFree, menu: p => { G.page = p || 0; toScene('menu'); }, album: () => toScene('album'), ui: () => G.ui.map(u => ({ id: u.id, x: u.x + u.w / 2, y: u.y + u.h / 2, w: u.w, h: u.h })), rightTools, wants, mixStep, toScr,
-  // 还没弄好的地方（屏幕坐标，已经算上手指上方的偏移）
+  // unfinished spots (screen coordinates, already offset above the finger)
   target() { const l = G.stage === 'dirt' ? L[TOOL[G.tool]?.layer] || L.mud : G.stage === 'dry' ? L.wet : G.stage === 'decor' ? L.old : L.foam, p = toScr(...hotCell(l, G.stage !== 'foam')); return [p[0], p[1] + lift()]; }
 };
 </script>

@@ -9,9 +9,11 @@
 <body>
 <canvas id="c"></canvas>
 <script src="../kit.js"></script>
+<script src="../sound.js"></script>
+<script src="../songs.js"></script>
 <script>
 'use strict';
-/* ========== 1. 小工具 ========== */
+/* ========== 1. helpers ========== */
 const { sin, cos, PI, min, max, abs, floor, ceil, round, random, hypot } = Math, TAU = PI * 2;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const ease = t => t * t * (3 - 2 * t), back = t => 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
@@ -20,21 +22,21 @@ const rng = s => () => ((s = Math.imul(s ^ s >>> 15, 2246822519) + 0x6D2B79F5 | 
 const CREAM = '#fff6e2', RED = '#d4322b', GOLD = '#f0b340', INK = '#3a3440', TITLE = '"Songti SC","STSong","Yuanti SC","PingFang SC",serif', FONT = '"Yuanti SC","PingFang SC","Hiragino Sans GB",sans-serif';
 const DPR = min(window.devicePixelRatio || 1, 2);
 
-/* ========== 2. 剪纸画笔：白边 + 投影 + 纸纹 ========== */
-let SC = 1;            // 当前烘焙倍率（阴影不受变换影响，要自己乘）
-let LT = [];           // 烘焙时记下会亮的灯，做夜晚版本时再点亮
+/* ========== 2. paper-cut brush: white edge, drop shadow, paper grain ========== */
+let SC = 1;            // current bake scale (shadows ignore transforms, so scale by hand)
+let LT = [];           // note the lamps while baking and light them again in the night version
 const D = s => new Path2D(s);
 const circ = (x, y, r, ry = r) => { const p = new Path2D(); p.ellipse(x, y, r, ry, 0, 0, TAU); return p; };
 const poly = a => { const p = new Path2D(); a.forEach((q, i) => i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1])); p.closePath(); return p; };
 const rr = (x, y, w, h, r = 6) => { const p = new Path2D(); r = min(r, w / 2, h / 2); p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r); p.arcTo(x, y + h, x, y, r); p.arcTo(x, y, x + w, y, r); p.closePath(); return p; };
-// 统一调色：所有颜色先降一点饱和、偏暖，整套画面才像同一叠纸
+// grading: every colour slightly desaturated and warmed, so it all looks like one stack of paper
 const toned = {};
 function tone(c) {
   if (typeof c !== 'string' || c[0] !== '#' || c.length !== 4 && c.length !== 7) return c; if (toned[c]) return toned[c];
   const h = c.length < 5 ? c[1] + c[1] + c[2] + c[2] + c[3] + c[3] : c.slice(1), n = parseInt(h, 16), v = [n >> 16, n >> 8 & 255, n & 255], l = v[0] * .3 + v[1] * .59 + v[2] * .11, w = [1.012, .995, .965];
   return toned[c] = `rgb(${v.map((q, i) => clamp(round((l + (q - l) * .87) * .985 * w[i] + 4), 0, 255))})`;
 }
-// 一片纸：光从左上来，影子落在右下；e 是切口露出的纸芯（很细），s 投影浓度，b 模糊，d 下移
+// One sheet of paper: light from the upper left, shadow at lower right; e is the exposed core at the cut (thin), s shadow strength, b blur, d offset down
 function P(g, path, fill, { e = 2, s = .3, b = 7, d = 3, ec = '#fffaf0' } = {}) {
   g.save(); g.lineJoin = 'round'; g.fillStyle = tone(fill);
   if (s) { g.shadowColor = `rgba(38,30,48,${s * 1.05})`; g.shadowBlur = b * 1.5 * SC; g.shadowOffsetY = (d * 1.35) * SC; g.shadowOffsetX = abs(d) * .7 * SC; g.fill(path); g.shadowColor = `rgba(38,30,48,${s * .6})`; g.shadowBlur = 2 * SC; g.shadowOffsetY = 1.2 * SC; g.shadowOffsetX = .6 * SC; }
@@ -51,7 +53,7 @@ function text(g, s, x, y, size, fill, { e = 0, ec = CREAM, sh = 0, w = 600 } = {
   if (e) { g.strokeStyle = ec; g.lineWidth = e * 2; g.strokeText(s, x, y); g.shadowColor = 'transparent'; }
   g.fillStyle = tone(fill); g.fillText(s, x, y); g.restore();
 }
-// 纸纹：颗粒 + 纤维
+// paper grain: speckle and fibres
 const grain = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), d = g.createImageData(256, 256), r = rng(7);
   for (let i = 0; i < d.data.length; i += 4) { const v = r(); d.data[i] = d.data[i + 1] = d.data[i + 2] = v > .5 ? 255 : 40; d.data[i + 3] = abs(v - .5) * 38; }
@@ -61,7 +63,7 @@ const grain = (() => {
 })();
 function paperize(g, w, h) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = g.createPattern(grain, 'repeat'); g.fillRect(0, 0, w, h); g.restore(); }
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = max(1, round(w)); c.height = max(1, round(h)); return c; };
-// 烘焙一张图：原点在 (ox,oy)。夜晚版本用到时才做
+// bake one picture with its origin at (ox,oy). The night version is made on demand
 function bake(w, h, ox, oy, fn, k = DPR > 1 ? 1.6 : 1.2) {
   const c = mk(w * k, h * k), g = c.getContext('2d'), os = SC, ol = LT; SC = k; LT = [];
   g.setTransform(k, 0, 0, k, ox * k, oy * k); fn(g); paperize(g, c.width, c.height);
@@ -76,7 +78,7 @@ function nightOf(s) {
   return s.n = c;
 }
 const free = s => { s.c.width = s.c.height = 1; if (s.n) s.n.width = s.n.height = 1; };
-// 画一张烘焙图，nt 是夜色 0..1
+// draw a baked picture, nt is night 0..1
 function put(g, s, x, y, k = 1, nt = 0, ky = k) {
   if (nt < .99) g.drawImage(s.c, x - s.ox * k, y - s.oy * ky, s.w * k, s.h * ky);
   if (nt > .01) { const a = g.globalAlpha; g.globalAlpha = a * nt; g.drawImage(nightOf(s), x - s.ox * k, y - s.oy * ky, s.w * k, s.h * ky); g.globalAlpha = a; }
@@ -84,11 +86,11 @@ function put(g, s, x, y, k = 1, nt = 0, ky = k) {
 function putR(g, s, x, y, k, rot, nt = 0, kx = k) { g.save(); g.translate(x, y); g.rotate(rot); if (kx !== k) g.scale(kx / k, 1); put(g, s, 0, 0, k, nt); g.restore(); }
 const cache = {}, spr = (key, w, h, ox, oy, fn, k) => cache[key] || (cache[key] = bake(w, h, ox, oy, fn, k));
 
-/* ========== 3. 风景零件 ========== */
+/* ========== 3. scenery parts ========== */
 const TW = 2000, CONF = ['#c4493a', '#dda04c', '#f8f0dc', '#6d9f94', '#e9bfa6'];
 const ring = (g, x, hw, fn) => { at(g, x, 0, 1, fn); if (x - hw < 0) at(g, x + TW, 0, 1, fn); if (x + hw > TW) at(g, x - TW, 0, 1, fn); };
 const ridge = (r, base, amp, f = 2) => { const a = [0, 1, 2].map(i => [f * (i + 1) - (i ? (r() * 2 | 0) : 0) || 1, r() * TAU, 1 / (i + 1.2)]); return x => base - amp * (.5 + .36 * a.reduce((s, [n, p, k]) => s + sin(x / TW * TAU * n + p) * k, 0)); };
-// 一整条山坡，带锯齿纹（剪纸里最常见的“打毛”）
+// a whole hillside with saw-tooth cuts, the classic paper-cut fringe
 function hill(g, f, col, { e = 2.5, tooth = 0, tc = 'rgba(255,255,255,.35)', gap = 26, s = .3, line = 0 } = {}) {
   const sheet = q => { const p = new Path2D(); p.moveTo(-30, 90); for (let x = -30; x <= TW + 30; x += 12) p.lineTo(x, q(x)); p.lineTo(TW + 30, 90); p.closePath(); return p; };
   const lg = (c, y) => { const q = g.createLinearGradient(0, y - 60, 0, 60); q.addColorStop(0, tone(shade(c, .13))); q.addColorStop(.45, tone(c)); q.addColorStop(1, tone(shade(c, -.2))); return q; }, y0 = f(TW * .3);
@@ -96,7 +98,7 @@ function hill(g, f, col, { e = 2.5, tooth = 0, tc = 'rgba(255,255,255,.35)', gap
   if (tooth) for (let i = 1; i < 3; i++) P(g, sheet(x => f(x) + tooth * i * 1.7 + sin(x / TW * TAU * (5 + i * 2) + i * 2) * tooth * .5), lg(shade(col, .07 * (i & 1 ? 1 : -1) - .02), y0 + tooth * i), { e: 1, s: .2, b: 7, d: -1 });
   if (line) { const t = new Path2D(); for (let x = 0; x <= TW; x += 12) x ? t.lineTo(x, f(x) + line) : t.moveTo(x, f(x) + line); S(g, t, tc, 1.6); }
 }
-// 祥云
+// auspicious clouds
 function cloud(g, col = '#fff', e = 2) {
   P(g, D('M-104,20 C-120,20 -118,2 -98,2 C-94,-22 -58,-26 -48,-10 C-38,-46 18,-48 26,-14 C42,-28 72,-18 68,2 C98,-2 104,20 82,20 Z'), '#f4f2ea', { e: 1, s: .16, b: 12, d: 5 });
   P(g, D('M-70,20 C-84,20 -80,6 -64,8 C-58,-10 -34,-10 -28,4 C-16,-20 22,-18 26,4 C42,-4 56,8 48,20 Z'), '#fffdf6', { e: 1, s: .12, b: 7, d: 2 });
@@ -107,7 +109,7 @@ function water(g, y, col, r, { n = 60, lc = 'rgba(255,255,255,.5)', wave = 6 } =
   const t = new Path2D(); for (let i = 0; i < n; i++) { const x = r() * (TW - 60), yy = y + 14 + r() * (80 - y) * .8, w = 18 + r() * 40; t.moveTo(x, yy); t.quadraticCurveTo(x + w / 2, yy - 6, x + w, yy); t.quadraticCurveTo(x + w / 2, yy - 1, x, yy); } F(g, t, lc);
 }
 const roof = (g, x, y, w, h, col = '#46506b') => { P(g, D(`M${x - 14},${y + 2} Q${x + 4},${y - 4} ${x + 14},${y - h} L${x + w - 14},${y - h} Q${x + w - 4},${y - 4} ${x + w + 14},${y + 2} Q${x + w / 2},${y - 5} ${x - 14},${y + 2}Z`), col, { e: 1.6, b: 4 }); const t = new Path2D(); for (let i = x + 18; i < x + w - 12; i += 9) { t.moveTo(i, y - h + 4); t.lineTo(i - 2, y - 5); } S(g, t, 'rgba(255,255,255,.22)', 1.6); };
-// 江南白墙黛瓦
+// white walls and dark tiles of the river towns
 function house(g, x, y, w, h, col = '#46506b', wall = '#fffaf0') {
   P(g, rr(x, y - h, w, h, 1), wall, { e: 1 }); roof(g, x, y - h, w, h * .36, col);
   const n = max(1, floor(w / 34)); for (let i = 0; i < n; i++) { const wx = x + (i + .5) * w / n - 8, wy = y - h * .72; F(g, rr(wx, wy, 16, 19, 2), '#7c4a3a'); F(g, rr(wx + 2, wy + 2, 12, 15, 1), '#d9ecec'); S(g, D(`M${wx + 8},${wy} v19 M${wx},${wy + 9} h16`), '#7c4a3a', 1.4); lit(g, wx + 2, wy + 2, 12, 15); }
@@ -139,12 +141,12 @@ function palm(g, x, y, k, lean = 1) {
 function bamboo(g, x, y, k, r, col = '#5fae6d') {
   at(g, x, y, k, g => { for (let j = 0; j < 4; j++) { const bx = (j - 1.5) * 20 + r() * 8, h = 190 + r() * 90, l = (r() - .5) * 34; P(g, D(`M${bx - 4},4 Q${bx + l * .3},${-h * .5} ${bx + l},${-h} L${bx + l + 5},${-h} Q${bx + l * .3 + 8},${-h * .5} ${bx + 5},4Z`), j & 1 ? col : '#86c67c', { e: 1, b: 4 }); for (let i = 1; i < 8; i++) { const q = i / 8, xx = bx + l * q * q; S(g, D(`M${xx - 4},${-h * q} h9`), '#2f7a50', 2); if (i > 2) for (const s of [-1, 1]) F(g, D(`M${xx},${-h * q} q${s * 16},-12 ${s * 34},${4 + r() * 10} q${-s * 18},2 ${-s * 34},${-4}Z`), r() > .5 ? '#3d9560' : '#8fd08a'); } } });
 }
-// 花花草草的前景丛
+// foreground clumps of flowers and grass
 function flower(g, x, y, k, col, stem = 40) { at(g, x, y, k, g => { S(g, D(`M0,0 Q3,${-stem / 2} 0,${-stem}`), '#3f8f5b', 3); F(g, D(`M0,${-stem * .3} q14,-14 22,-6 q-8,10 -22,6Z M0,${-stem * .45} q-14,-14 -22,-6 q8,10 22,6Z`), '#58b074'); const p = new Path2D(); for (let i = 0; i < 5; i++) { const a = i * TAU / 5; p.moveTo(cos(a) * 9 + 8, -stem + sin(a) * 9); p.arc(cos(a) * 9, -stem + sin(a) * 9, 8, 0, TAU); } P(g, p, col, { e: 1.4, b: 3 }); F(g, circ(0, -stem, 5.5), '#ffd257'); }); }
 function lotus(g, x, y, k, bloom) { at(g, x, y, k, g => { P(g, D('M-58,0 C-54,-22 54,-22 58,0 C40,18 -40,18 -58,0Z'), '#3f9a72', { e: 2 }); S(g, D('M0,2 L-44,-4 M0,2 L-20,-13 M0,2 L20,-13 M0,2 L44,-4 M0,2 L-24,11 M0,2 L24,11'), '#7ec79a', 2); if (bloom) { S(g, D('M8,0 L14,-32'), '#3f9a72', 4); at(g, 14, -34, 1, g => { for (const [a, c] of [[-1.05, '#f58fb0'], [1.05, '#f58fb0'], [-.55, '#f9a9c3'], [.55, '#f9a9c3'], [0, '#ffc9da']]) { g.save(); g.rotate(a); P(g, D('M0,6 C-16,-8 -10,-30 0,-38 C10,-30 16,-8 0,6Z'), c, { e: 1.2, b: 3 }); g.restore(); } }); } }); }
 function grass(g, f, col, r, n = 60, hgt = 22) { const p = new Path2D(); for (let i = 0; i < n; i++) { const x = r() * TW, y = f(x) + 5; for (const a of [-10, 0, 9]) { p.moveTo(x - 3, y); p.quadraticCurveTo(x + a * .3, y - hgt * .7, x + a, y - hgt - r() * 9); p.quadraticCurveTo(x + a * .3 + 4, y - hgt * .6, x + 4, y); } } F(g, p, col); }
 
-/* 每个主题：远→近 5 层 + 2 层前景。y=0 是铁轨高度 */
+/* each theme: 5 layers far to near plus 2 foreground layers. y=0 is rail height */
 const PAR = [.035, .09, .2, .38, .72, 1.12, 1.5], LH = [560, 480, 420, 415, 400, 260, 215];
 const frontHill = (r, y, a, col, o) => (g) => hill(g, ridge(r, y, a, 4), col, { tooth: 14, gap: 30, ...o });
 const THEMES = {
@@ -248,7 +250,7 @@ function peak(g, w, h, col, r) {
 }
 function pearl(g) { const c = '#d86a86'; P(g, D('M-5,-420 L0,-500 L5,-420Z'), c, { e: 1.4 }); P(g, D('M-26,-190 L-8,-420 L8,-420 L26,-190Z'), '#c9d3ea', { e: 1.6 }); P(g, circ(0, -416, 15), c, { e: 2 }); P(g, circ(0, -362, 9), c, { e: 1.4 }); P(g, circ(0, -278, 32), c, { e: 2.4 }); S(g, D('M-31,-278 Q0,-266 31,-278 M-27,-292 Q0,-284 27,-292'), '#ffe1ea', 3); for (let i = -2; i < 3; i++) lit(g, i * 11, -276 + abs(i) * -2, 4, 0, '#ffb8d2'); lit(g, 0, -416, 8, 0, '#ff9ec2'); lit(g, 0, -278, 6, 0, '#fff'); }
 
-/* ========== 4. 会动、能点的景物 ========== */
+/* ========== 4. scenery that moves and can be tapped ========== */
 const eye = (g, x, y, r = 3) => { F(g, circ(x, y, r), INK); F(g, circ(x - r * .3, y - r * .35, r * .36), '#fff'); };
 const ITEM = {
   boat: [150, 110, 75, 84, g => { S(g, D('M-46,-10 L-58,-70'), '#8c5a3c', 4); P(g, D('M-72,-8 Q-60,16 0,16 Q58,16 72,-14 Q30,-2 -72,-8Z'), '#8a4b34', { e: 2 }); P(g, D('M-30,-4 V-24 Q0,-48 32,-24 V-4Z'), '#c99355', { e: 1.6 }); S(g, D('M-28,-16 Q0,-36 30,-16 M-14,-6 v-24 M2,-5 v-28 M18,-6 v-24'), '#94602f', 2); F(g, circ(-46, -36, 8), '#f6c9a0'); P(g, D('M-64,-38 L-46,-56 L-28,-38Z'), '#e7c273', { e: 1 }); P(g, D('M-56,-8 Q-56,-28 -46,-28 Q-36,-28 -36,-8Z'), '#3d6ea8', { e: 1 }); lantern(g, 48, -26, .7); S(g, D('M48,-44 V-8'), '#8c5a3c', 3); }],
@@ -275,14 +277,14 @@ const ITEM = {
 function cow(g, c, m, horn) { for (const x of [-34, -18, 20, 34]) F(g, rr(x - 6, -20, 12, 26, 4), INK); P(g, D('M-46,-16 Q-54,-58 -10,-58 Q30,-64 46,-54 Q74,-56 70,-32 Q66,-16 48,-20 Q44,-8 34,-10 H-36Z'), c, { e: 2 }); if (!horn) F(g, D('M-44,-18 l6,12 l6,-10 l7,12 l7,-12 l7,12 l7,-12 l7,12 l7,-12 l7,12 l6,-13Z'), c); P(g, D('M44,-54 Q32,-74 44,-80 Q42,-66 54,-58Z M62,-56 Q76,-70 66,-80 Q66,-66 56,-60Z'), '#efe0c4', { e: 1, b: 2 }); F(g, circ(64, -30, 11, 9), m); F(g, circ(61, -31, 1.8), INK); F(g, circ(68, -31, 1.8), INK); eye(g, 54, -42, 3); S(g, D('M-48,-44 Q-64,-34 -58,-14'), c, 5); }
 function sheep(g) { for (const x of [-18, -6, 12, 22]) F(g, rr(x - 4, -16, 8, 22, 3), INK); P(g, D('M-36,-22 C-48,-34 -36,-50 -26,-46 C-24,-62 0,-64 4,-52 C14,-64 34,-56 32,-44 C44,-40 42,-20 30,-20 C24,-8 6,-8 2,-14 C-6,-4 -22,-8 -24,-14 C-32,-10 -38,-14 -36,-22Z'), '#fff', { e: 1.6 }); S(g, D('M-22,-32 q6,-9 12,0 M-2,-38 q6,-9 12,0 M-6,-24 q6,-9 12,0'), '#d9cfe0', 3); P(g, D('M26,-52 Q48,-58 52,-38 Q54,-20 42,-18 Q28,-18 26,-52Z'), '#4a3a4c', { e: 1.2 }); F(g, D('M28,-48 q-16,-4 -16,6 q10,8 18,2Z'), '#4a3a4c'); F(g, circ(42, -38, 5), '#fff'); eye(g, 43, -38, 3); F(g, circ(34, -56, 9), '#fff'); F(g, circ(24, -55, 7), '#fff'); F(g, circ(40, -24, 4, 2.4), '#ff9db0'); }
 
-/* ========== 5. 小动物乘客 ========== */
-// [毛色, 外套, 名字, 围巾/领子]
+/* ========== 5. animal passengers ========== */
+// [fur, coat, name, scarf/collar]
 const KINDS = {
   panda: ['#f3eee2', '#5f7f7a', '熊猫', '#c9a25e'], rabbit: ['#ece2d6', '#a9695f', '小兔', '#e4cfa8'], cat: ['#c98a55', '#46617c', '小猫', '#d9b06a'], dog: ['#cfae85', '#8a4f43', '小狗', '#dcc79f'], fox: ['#bf6a3f', '#4f6b58', '狐狸', '#d8b070'], bear: ['#866048', '#b58a47', '小熊', '#6d3f38'],
   pig: ['#ddaa9f', '#5d6a86', '小猪', '#e6d3b0'], monkey: ['#80573f', '#a88a4a', '猴子', '#49606b'], tiger: ['#cf9246', '#3f5d66', '老虎', '#b7564a'], frog: ['#7f9d62', '#a8703f', '青蛙', '#e2cfa0'], chick: ['#dcb75c', '#85504a', '小鸡', '#efe0bd'], elephant: ['#8d9cab', '#7c5a6b', '大象', '#d3b377'],
 };
 const HP = 'M0,-30 C19,-30 29,-17 28,1 C27,19 14,31 0,31 C-14,31 -27,19 -28,1 C-29,-17 -19,-30 0,-30Z';
-// 头：一片底纸 + 一两片叠上去的色纸，五官只有两点眼睛和一枚小鼻子
+// head: one base sheet with one or two coloured sheets on top; the face is just two eyes and a small nose
 function headOf(g, k, happy) {
   const c = KINDS[k][0], dk = shade(c, -.22), lt = shade(c, .5), o = { e: 1, b: 4, s: .3, d: 1.6 }, pair = fn => { for (const q of [-1, 1]) { g.save(); g.scale(q, 1); fn(q); g.restore(); } };
   if (k === 'panda') pair(() => P(g, circ(20, -24, 9, 10), INK, o));
@@ -307,7 +309,7 @@ function headOf(g, k, happy) {
   if (happy) S(g, D(`M${-ex - 4},${ey + 1.6} q4,-5.6 8,0 M${ex - 4},${ey + 1.6} q4,-5.6 8,0`), ec, 2.2); else { F(g, circ(-ex, ey, 2.7, 3.2), ec); F(g, circ(ex, ey, 2.7, 3.2), ec); }
   if (k === 'chick') P(g, D('M-6,8 L0,4 L6,8 L0,15Z'), '#b8604a', { e: 0, s: .2, b: 2, d: 1 }); else if (fr) S(g, D(happy ? 'M-11,8 Q0,17 11,8' : 'M-10,10 Q0,14 10,10'), '#4d6240', 2); else if (k !== 'pig' && k !== 'elephant') { F(g, D('M-3.6,8 H3.6 L0,12Z'), k === 'rabbit' ? '#a9695f' : INK); if (happy) S(g, D('M0,12 V15 M-5,16 Q0,21 5,16'), INK, 1.6); }
 }
-// 身体：修长的大衣，三片纸叠出来（后摆、前襟、围巾），细腿小靴
+// body: a long coat from three sheets (back, front, scarf), thin legs and small boots
 function bodyOf(g, k) {
   const [c, coat, , sc] = KINDS[k], paw = k === 'panda' ? INK : c, o = { e: 1, b: 5, s: .32, d: 2 }, dk = shade(coat, -.2);
   for (const q of [-1, 1]) { F(g, rr(q * 9 - 5, -26, 10, 22, 3), shade(paw, -.12)); P(g, D(`M${q * 9 - 6},-11 H${q * 9 + 6} L${q * 9 + 9},-2 Q${q * 9 + 9},1 ${q * 9 + 6},1 H${q * 9 - 6}Z`), '#4b3f45', { e: .8, b: 3 }); }
@@ -321,9 +323,9 @@ function bodyOf(g, k) {
 const paxSpr = (k, h) => spr(`pax${k}${h}`, 130, 210, 60, 196, g => { bodyOf(g, k); at(g, 0, -113, .8, g => headOf(g, k, h)); }, DPR > 1 ? 2.2 : 1.4);
 const headSpr = (k, h) => spr(`head${k}${h}`, 120, 120, 60, 74, g => headOf(g, k, h), 1.4);
 const CRY = { panda: [330, 420, 'sine'], rabbit: [900, 1300, 'sine'], cat: [520, 760, 'triangle'], dog: [300, 180, 'sawtooth'], fox: [620, 900, 'triangle'], bear: [170, 120, 'sawtooth'], pig: [240, 180, 'sawtooth'], monkey: [700, 1100, 'square'], tiger: [150, 90, 'sawtooth'], frog: [200, 260, 'square'], chick: [1500, 2100, 'sine'], elephant: [320, 620, 'sawtooth'] };
-function cry(k) { const [a, b, t] = CRY[k] || CRY.cat, v = t === 'sine' ? .16 : t === 'triangle' ? .15 : .05; Kit.tone({ freq: a, to: b, d: .12, v, type: t }); Kit.tone({ freq: a * 1.05, to: b, d: .16, t: .17, v, type: t }); }
+function cry(k) { if (['cat', 'dog', 'pig', 'monkey', 'frog', 'chick', 'sheep'].includes(k)) return Kit.cry(k); const [a, b, t] = CRY[k] || CRY.cat, v = t === 'sine' ? .16 : t === 'triangle' ? .15 : .05; Kit.tone({ freq: a, to: b, d: .12, v, type: t }); Kit.tone({ freq: a * 1.05, to: b, d: .16, t: .17, v, type: t }); }
 
-/* ========== 6. 车票和车厢牌 ========== */
+/* ========== 6. tickets and carriage signs ========== */
 const COL = { red: ['#c4473a', '红色'], blue: ['#3f74ad', '蓝色'], yellow: ['#e3b13f', '黄色'], green: ['#4c9160', '绿色'], purple: ['#9059cf', '紫色'] };
 const SHAPE = { circle: '圆形', square: '方形', triangle: '三角形', star: '星星', heart: '爱心' };
 function shapePath(s, r) {
@@ -332,7 +334,7 @@ function shapePath(s, r) {
   const p = new Path2D(); for (let i = 0; i < 10; i++) { const a = i * PI / 5 - PI / 2, q = i & 1 ? r * .5 : r * 1.08; p[i ? 'lineTo' : 'moveTo'](cos(a) * q, sin(a) * q); } p.closePath(); return p;
 }
 const labKey = l => [l.t, l.c, l.s, l.n, l.a, l.b].join();
-// 牌子：半径约 44 的圆牌；加法票是长一点的牌子，下面有点点可以数
+// sign: a disc of radius about 44; sums get a longer sign with dots to count
 function labSpr(l) {
   return spr('lab' + labKey(l), 136, 116, 68, 58, g => {
     if (l.t === 'add') {
@@ -345,7 +347,7 @@ function labSpr(l) {
     if (l.t === 'num') text(g, l.n, 0, 3, 58, '#c33d2c', { w: 700 }); else P(g, shapePath(l.s, 25), l.t === 'cs' ? COL[l.c][0] : RED, { e: 0, b: 3, s: .2 });
   }, DPR > 1 ? 2 : 1.4);
 }
-// 纸票：两侧打孔、虚线撕口、一头印细线
+// paper ticket: punched on both sides, perforated tear line, fine print at one end
 function tickSpr(l) {
   return spr('tick' + labKey(l), 150, 110, 75, 55, g => {
     const add = l.t === 'add', w = add ? 62 : 46, h = add ? 38 : 31, p = new Path2D(), n = 7, cx = -w + 24;
@@ -357,11 +359,11 @@ function tickSpr(l) {
     else if (l.t === 'color') P(g, circ(0, 0, 22), COL[l.c][0], { e: 0, b: 3, s: .22, d: 1 }); else if (l.t === 'num') text(g, l.n, 0, 2, 48, '#a93a2d', { w: 700 }); else P(g, shapePath(l.s, 20), l.t === 'cs' ? COL[l.c][0] : '#a93a2d', { e: 0, b: 3, s: .22, d: 1 });
   }, DPR > 1 ? 2.2 : 1.5);
 }
-const labSay = l => l.t === 'color' ? `${COL[l.c][1]}车厢` : l.t === 'shape' ? `${SHAPE[l.s]}车厢` : l.t === 'cs' ? `${COL[l.c][1]}的${SHAPE[l.s]}` : l.t === 'num' ? `${l.n}号车厢` : `${l.a}加${l.b}，是几号车厢？`;
+const labSay = l => l.t === 'color' ? `${COL[l.c][1]}车厢` : l.t === 'shape' ? `${SHAPE[l.s]}车厢` : l.t === 'cs' ? `${COL[l.c][1]}，${SHAPE[l.s]}` : l.t === 'num' ? `${l.n}号车厢` : `${l.a}加${l.b}，是几号车厢？`;
 const fits = (p, c) => p.t === 'add' ? c.n === p.a + p.b : labKey(p) === labKey(c);
 
-/* ========== 7. 列车 ========== */
-const CW = 208, HL = 310; // 车厢节距、车头长
+/* ========== 7. trains ========== */
+const CW = 208, HL = 310; // carriage pitch, head length
 const LIV = {
   red: { body: '#bb4538', band: '#dcae5c', roof: '#8e352c', skirt: '#54404a', face: '#fff3dc', head: 'emu', horn: [370, 466] },
   gold: { body: '#fbf5ea', band: '#e2a437', roof: '#cfd3dc', skirt: '#6c7186', face: '#c8402f', head: 'emu', horn: [392, 494] },
@@ -426,7 +428,7 @@ const HEAD = {
 };
 const headSprT = lv => spr('loco' + lv, 350, 210, 24, 190, g => { HEAD[LIV[lv].head](g, LIV[lv]); const sh = g.createLinearGradient(0, -132, 0, -20); for (const [q, c] of [[0, 'rgba(255,255,255,0)'], [.12, 'rgba(255,255,255,.2)'], [.26, 'rgba(255,255,255,0)'], [.72, 'rgba(30,20,50,0)'], [1, 'rgba(30,20,50,.22)']]) sh.addColorStop(q, c); g.globalCompositeOperation = 'source-atop'; g.fillStyle = sh; g.fillRect(-24, -190, 350, 210); const sd = g.createLinearGradient(0, -130, 230, 10); sd.addColorStop(0, 'rgba(255,238,208,.2)'); sd.addColorStop(.5, 'rgba(255,238,208,0)'); sd.addColorStop(1, 'rgba(40,20,40,.24)'); g.fillStyle = sd; g.fillRect(-24, -190, 350, 210); g.globalCompositeOperation = 'source-over'; }, DPR > 1 ? 2.2 : 1.4);
 
-/* ========== 8. 声音：引擎、风、配乐 ========== */
+/* ========== 8. sound: engine, wind, music ========== */
 const AU = { on: false };
 function audioInit() {
   const c = Kit.ctx; if (!c || AU.on) return; AU.on = true;
@@ -434,28 +436,25 @@ function audioInit() {
   const nz = (f, type) => { const n = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain(); n.buffer = buf; n.loop = true; fl.type = type; fl.frequency.value = f; g.gain.value = 0; n.connect(fl).connect(g).connect(Kit.out); n.start(); return { f: fl.frequency, g: g.gain }; };
   AU.wind = nz(500, 'bandpass'); AU.rain = nz(2600, 'highpass');
   const lp = c.createBiquadFilter(); lp.frequency.value = 220; AU.eg = c.createGain(); AU.eg.gain.value = 0; AU.o = [1, 1.5].map(k => { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = 50 * k; o.connect(lp); o.start(); return [o.frequency, k]; }); lp.connect(AU.eg).connect(Kit.out);
-  AU.mg = c.createGain(); AU.mg.gain.value = .5; AU.mg.connect(Kit.out); AU.next = c.currentTime + .3; AU.i = 0;
+  Kit.music('train');
 }
-// 五声音阶小调子，8 小节循环，每遍换一点配器
-const TUNE = '3.43 2.12 3..5 432. 1.23 4.32 1... 012. 5.65 4.34 5.43 2.3. 4321 2.10 0... ..12'.replace(/ /g, ''), PENTA = [0, 2, 4, 7, 9, 12, 14, 16], BASS = [0, 9, 5, 7, 0, 9, 5, 0];
-function pluck(f, t, v, type = 'triangle', d = .5) { const c = Kit.ctx, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f * 1.012, t); o.frequency.exponentialRampToValueAtTime(f, t + .05); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(AU.mg); o.start(t); o.stop(t + d + .03); }
+const PENTA = [0, 2, 4, 7, 9, 12, 14, 16]; // rising notes as passengers board
 function audioTick(dt) {
   if (!AU.on) return; const c = Kit.ctx; if (c.state !== 'running') return;
   const t = c.currentTime, q = mode === 'play' || mode === 'title' ? clamp(T.v / VM, 0, 1) : 0, tc = .12;
-  AU.wind.g.setTargetAtTime(q * q * .16, t, tc); AU.wind.f.setTargetAtTime(350 + q * 1100, t, tc); AU.eg.gain.setTargetAtTime(q > .01 ? .05 + q * .05 : 0, t, .2); for (const [f, k] of AU.o) f.setTargetAtTime((46 + q * 62) * k, t, .15);
-  AU.rain.g.setTargetAtTime(mw.rain * (tunnelK > .5 ? .01 : .05), t, .4); if (AU.next < t - .5) AU.next = t + .1;
-  while (AU.next < t + .25) { const st = mw.night > .5 ? .34 : .29, i = AU.i % 64, key = [220, 247, 262, 233][(AU.i / 64 | 0) % 4], ch = TUNE[i]; if (ch !== '.') pluck(key * 2 * 2 ** (PENTA[+ch] / 12), AU.next, .075, mw.night > .5 ? 'sine' : 'triangle', .7); if (i % 4 === 0) pluck(key / 2 * 2 ** (BASS[i >> 3] / 12), AU.next, .09, 'sine', .8); if (i % 4 === 2) pluck(key * 2 ** ((BASS[i >> 3] + 7) / 12), AU.next, .025, 'triangle', .4); AU.i++; AU.next += st; }
+  AU.wind.g.setTargetAtTime(q * q * .16, t, tc); AU.wind.f.setTargetAtTime(350 + q * 1100, t, tc); AU.eg.gain.setTargetAtTime(q > .01 ? .03 + q * .03 : 0, t, .2); for (const [f, k] of AU.o) f.setTargetAtTime((46 + q * 62) * k, t, .15);
+  AU.rain.g.setTargetAtTime(mw.rain * (tunnelK > .5 ? .01 : .05), t, .4);
 }
 let sayEnd = 0, sayPri = 0, lastSay = '';
-// 语音：重要的可以打断不重要的，刚说过的不重复
+// speech: important lines interrupt lesser ones, and nothing repeats straight away
 function talk(s, pri = 1) { const n = performance.now(); if (n < sayEnd && (pri < sayPri || s === lastSay)) return; lastSay = s; sayPri = pri; sayEnd = n + 500 + s.length * 210; Kit.say(s); }
 const dingdong = () => { [784, 659, 523, 659].forEach((f, i) => { Kit.tone({ freq: f, t: i * .24, d: .6, v: .16 }); Kit.tone({ freq: f * 2, t: i * .24, d: .3, v: .04 }); }); };
 const doorSnd = open => { for (let i = 0; i < 3; i++) Kit.tone({ freq: open ? 990 : 880, t: i * .17, d: .08, v: .1 }); Kit.noise({ t: .5, d: .35, v: .12, freq: open ? 700 : 1800, to: open ? 2400 : 500 }); if (!open) Kit.tone({ freq: 160, to: 90, t: .82, d: .1, v: .2, type: 'triangle' }); };
 function honk() { const L = LIV[T.lv]; if (L.head === 'steam') { for (const f of [523, 659, 784]) Kit.tone({ freq: f * .97, to: f, d: .7, v: .08, type: 'triangle', a: .05 }); Kit.noise({ d: .75, v: .12, freq: 2400, q: .6 }); } else if (L.head === 'mag') { Kit.tone({ freq: 587, to: 880, d: .5, v: .14, a: .03 }); Kit.tone({ freq: 880, to: 1174, d: .5, t: .1, v: .09, a: .03 }); } else for (const f of L.horn) { Kit.tone({ freq: f, d: .55, v: .1, type: 'sawtooth', a: .03 }); Kit.tone({ freq: f / 2, d: .55, v: .1, type: 'triangle', a: .03 }); } }
 
-/* ========== 9. 关卡 ========== */
+/* ========== 9. levels ========== */
 const L_ = (from, liv, boards, legs) => ({ from, liv, boards, legs });
-// boards: [类型, 车厢数, 乘客数]；legs: [主题, 天色, 事件, 到站名]
+// boards: [type, carriages, passengers]; legs: [theme, sky, events, station]
 const LEVELS = [
   L_('苏州', 'red', [['color', 2, 2]], [['jiangnan', 'day', ['sheep'], '杭州']]),
   L_('杭州', 'red', [['color', 3, 3], ['color', 3, 3]], [['jiangnan', 'day', ['tunnel'], '黄山'], ['karst', 'day', ['sheep'], '桂林']]),
@@ -482,14 +481,14 @@ function genBoard([type, n, m]) {
   return { type, cars, pax: tg.map((c, i) => { let lab = c; if (type === 'add') { const a = 1 + (random() * (c.n - 1) | 0); lab = { t: 'add', a, b: c.n - a }; } return { k: ks[i], lab, st: 'in', t: -.7 - i * .14, x: 0, y: 0, vx: 0, vy: 0, wrong: 0, hop: 0 }; }) };
 }
 
-/* ========== 10. 状态 ========== */
+/* ========== 10. state ========== */
 const cvs = document.getElementById('c');
-let W = 1180, H = 820, TY = 574, LS = 1; // TY 铁轨高度，LS 风景缩放
+let W = 1180, H = 820, TY = 574, LS = 1; // TY rail height, LS scenery scale
 const VM = 1000;
 let mode = 'title', mt = 0, time = 0, scroll = 0, idle = 0;
 const T = { x: 0, v: 0, lever: 0, lv: Kit.store.get('train.liv') || 'red', n: 3, labs: [], pax: [], door: 0, wheel: 0, clack: 0, kick: [0, 0, 0, 0, 0], sign: 0, light: false, puff: 0, honk: 0 };
 const cam = { s: 1, nx: 700, k: 0 };
-let G = null;                     // 当前旅程
+let G = null;                     // current journey
 let mw = { day: 1, sunset: 0, night: 0, rain: 0, snow: 0 }, mood = 'day', tunnelK = 0;
 let prog = Kit.store.get('train.prog') || {};
 let stage = { cur: null, old: null, t: 1, want: null };
@@ -501,13 +500,13 @@ var skies, frameC, mapC, sunS; skies = skies || {};
 const nLen = () => T.n * CW + HL;
 const dayNight = () => clamp(mw.night + mw.rain * .22 + mw.sunset * .1, 0, 1);
 
-/* ---- 舞台：换景像翻立体书，旧的折下去，新的立起来 ---- */
+/* ---- stage: scenes change like a pop-up book, the old folds down and the new stands up ---- */
 const HAZE = { jiangnan: '222,232,220', karst: '214,232,224', snow: '222,230,238', loess: '246,226,190', tropic: '218,238,232', city: '224,228,232', bridge: '218,230,232' };
-// 越远越淡、山脚起雾
+// paler with distance, mist at the foot of the hills
 function haze(g, name, i) { const a = [.4, .26, .12, .03, 0, 0, 0][i], c = HAZE[name], q = g.createLinearGradient(0, -LH[i], 0, i > 4 ? 0 : 30); g.save(); g.globalCompositeOperation = 'source-atop'; if (a) { q.addColorStop(0, `rgba(${c},${a * .55})`); q.addColorStop(.62, `rgba(${c},${a * 1.25})`); q.addColorStop(1, `rgba(${c},${a})`); } else { const k = [0, 0, 0, 0, .2, .28, .6][i]; q.addColorStop(0, `rgba(24,44,56,${k * (i === 6 ? .8 : .1)})`); q.addColorStop(1, `rgba(20,36,50,${k})`); } g.fillStyle = q; g.fillRect(0, -LH[i], TW, LH[i] + 60); g.restore(); }
 function buildTheme(name, cb) {
   const th = THEMES[name], s = { name, L: [] };
-  PAR.forEach((_, i) => jobs.push(() => { const k = i === 6 ? .5 : i === 0 ? .7 : i === 1 ? .9 : DPR > 1 ? 1.35 : 1; /* 最远和最近故意低分辨率，放大后就是柔和的虚焦 */ s.L[i] = bake(TW, LH[i] + (i < 5 ? 40 : 0), 0, LH[i], g => { th.d[i](g, rng(i * 77 + name.length * 13 + name.charCodeAt(0))); haze(g, name, i); }, k); }));
+  PAR.forEach((_, i) => jobs.push(() => { const k = i === 6 ? .5 : i === 0 ? .7 : i === 1 ? .9 : DPR > 1 ? 1.35 : 1; /* the farthest and nearest layers are low resolution on purpose: enlarged, they look softly out of focus */ s.L[i] = bake(TW, LH[i] + (i < 5 ? 40 : 0), 0, LH[i], g => { th.d[i](g, rng(i * 77 + name.length * 13 + name.charCodeAt(0))); haze(g, name, i); }, k); }));
   jobs.push(() => { s.items = th.items.map(([k, l, x, y]) => ({ k, l, x, y, a: 0, ph: random() * 9 })); cb(s); });
 }
 function setTheme(name, instant) {
@@ -516,7 +515,7 @@ function setTheme(name, instant) {
   if (instant) while (jobs.length) jobs.shift()();
 }
 
-/* ========== 11. 旅程流程 ========== */
+/* ========== 11. journey ========== */
 function startLevel(i) {
   const free_ = i >= LEVELS.length, lv = free_ ? null : LEVELS[i];
   G = { i, free: free_, lv, leg: 0, phase: 'idle', t: 0, stopX: 0, name: free_ ? '出发' : lv.from, ev: [], walkers: [], perfect: 0, stations: [], said: {}, boardN: 0, rival: null };
@@ -524,7 +523,7 @@ function startLevel(i) {
   const b = free_ ? ['color', 3, 3] : lv.boards[0]; T.n = b[1]; T.labs = []; const th = free_ ? pick(Object.keys(THEMES)) : lv.legs[0][0];
   mood = free_ ? 'day' : (lv.legs[0][1] === 'night' ? 'night' : lv.legs[0][1]); setTheme(th, true); G.stations = [{ x: 0, name: G.name }];
   layoutCam(true); G.board = genBoard(b); setBoard(); phase('board');
-  talk(free_ ? '自由开车！想去哪里就去哪里！' : `从${lv.from}出发，去${lv.legs.at(-1)[3]}！请小动物上车吧！`, 3);
+  talk(free_ ? '自由开车！想去哪里就去哪里！' : `从${lv.from}出发，终点站，${lv.legs.at(-1)[3]}！请小动物上车吧！`, 3);
 }
 function setBoard() { const b = G.board; T.n = b.cars.length; T.labs = b.cars; T.sign = 0; }
 function phase(p) { G.phase = p; G.t = 0; idle = 0; }
@@ -533,7 +532,7 @@ function nextLegSpec() {
   G.recent = (G.recent || [stage.cur?.name]).slice(-3); const th = pick(Object.keys(THEMES).filter(k => !G.recent.includes(k))); G.recent.push(th); const wx = { rain: 'drops', snow: 'flakes' }[mood] || 'leaf', ev = th === 'bridge' ? [wx] : shuffle(['sheep', 'tunnel', 'race', wx]).slice(0, 2);
   return [th, G.moodPick || mood, ev, pick(FREE_CITY.filter(c => c !== G.name))];
 }
-// 把一段路上的事件依次排开，返回终点站位置
+// space out the events along a stretch and return the position of its last station
 const EVW = { tunnel: 3400, race: 8600, sheep: 2600, leaf: 2600, drops: 2600, flakes: 2600 };
 function layEvents(evs, x) {
   for (const k of evs) { const w = EVW[k]; G.ev.push(k === 'sheep' ? { k, x: x + 1300, x1: x + 1300, sheep: [0, 1, 2].map(i => ({ i, t: -1 })) } : { k, x, x1: k === 'race' || k === 'tunnel' ? x + w : x + 1500 }); x += w + 1500; } return x + 3600;
@@ -547,8 +546,8 @@ function depart() {
 function arrived() {
   const d = abs(G.stopX - T.x), perfect = d < 42; T.v = 0; phase('arrive'); G.name = G.spec.name; G.perfectNow = perfect; stuck.forEach(s => s.fly = s.fly || 1);
   const [px, py] = w2s(T.x - 120, -90);
-  if (perfect) { G.perfect++; Kit.sfx.win(); Kit.confetti(px, py - 60, { n: 70, colors: CONF }); for (let i = 0; i < 5; i++) boom(px + (random() - .5) * W * .7, H * (.12 + random() * .22), i * .22); talk(`停得正正好！${G.name}到啦！`, 3); }
-  else { Kit.sfx.ding(); boom(px, py - 120, 0); talk(`${G.name}到啦！`, 3); }
+  if (perfect) { G.perfect++; Kit.sfx.win(); Kit.confetti(px, py - 60, { n: 70, colors: CONF }); for (let i = 0; i < 5; i++) boom(px + (random() - .5) * W * .7, H * (.12 + random() * .22), i * .22); talk(`停得正正好！${G.name}，到啦！`, 3); }
+  else { Kit.sfx.ding(); boom(px, py - 120, 0); talk(`${G.name}，到啦！`, 3); }
   G.over = !G.free && G.leg >= G.lv.legs.length;
 }
 function boom(x, y, dl = 0, col) { fx.push({ k: 'boom', x, y, t: -dl, d: 1.3, c: col || pick(['#c9513f', '#e0a552', '#7fae9f', '#e3a893', '#8fa9bd']), r: 70 + random() * 60, snd: 1 }); }
@@ -557,9 +556,9 @@ function finish() {
   Kit.sfx.win(); Kit.confetti(W / 2, H * .3, { n: 130, colors: CONF }); for (let i = 0; i < 9; i++) boom(W * (.1 + random() * .8), H * (.1 + random() * .28), .3 + i * .25); talk(pick(['太棒了！', '好厉害的小司机！', '你真行！']) + '大家都到站啦！', 3);
 }
 
-/* 坐标：世界 ↔ 屏幕（世界单位就是列车单位） */
+/* coordinates: world ↔ screen (world units are train units) */
 const w2s = (x, y) => [(x - T.x) * cam.s + cam.nx, TY + y * cam.s];
-const carX = i => T.x - HL - (T.n - i) * CW;            // 第 i 节左边的世界坐标
+const carX = i => T.x - HL - (T.n - i) * CW;            // world x of the left end of carriage i
 const doorPos = i => w2s(carX(i) + 103, -70);
 function camTarget() {
   const L = nLen(), land = W > H, sd = min(clamp(H / 820, .8, 1.3) * 1.2, W / 880); if (mode === 'title') return [min(sd, W / 900), W * .5 + 330 * min(sd, W / 900)];
@@ -577,7 +576,7 @@ const ps = () => clamp(min((H - TY) / 190, W / ((G?.board?.pax.length || 3) * 17
 const paxHome = (i, n) => { const s = ps(), gap = min(W / n, 215 * s); return [W / 2 + (i - (n - 1) / 2) * gap - 24 * s, TY + (H - TY) * .93]; };
 const evNear = k => G && G.ev.find(e => e.k === k && T.x > e.x - 1700 && T.x < e.x1 + 700);
 
-/* ========== 12. 每帧更新 ========== */
+/* ========== 12. every frame ========== */
 function update(dt) {
   mt += dt; time += dt; idle += dt; if (jobs.length) jobs.shift()();
   stage.t += dt; if (stage.old && stage.t > 1.6) { stage.old.L.forEach(free); stage.old = null; }
@@ -610,7 +609,7 @@ function play(dt) {
     if (!T.pax.length && G.t > 2.2 && (G.over || G.walkers.every(w => w.t > 1.3))) { G.dSnd = 0; G.wt = 0; if (G.over) finish(); else { const b = G.free ? freeBoard() : G.lv.boards[G.leg]; if (G.walkers.length) for (const w of G.walkers) w.leave = w.t; G.board = genBoard(b); setBoard(); layoutCam(false, 0); phase('board'); talk('请新朋友上车！', 2); } } }
   for (const w of G.walkers) w.t += dt; G.walkers = G.walkers.filter(w => !w.leave || w.t - w.leave < 2.5);
   if (P_ === 'drive' && G.t > 3) G.walkers = [];
-  // 贴在屏幕上的叶子 / 雨点 / 雪花
+  // leaves / raindrops / snowflakes stuck to the screen
   if (wipe >= 0) { wipe += dt / 1.1; const u = wipeAng(); for (const s of stuck) if (!s.fly && Math.atan2(s.x - W / 2, H * 1.05 - s.y) < u) { s.fly = .01; s.vx = 700; } if (wipe > 1) wipe = -1; }
   for (let i = stuck.length; i--;) { const s = stuck[i]; s.t += dt; if (s.fly) { s.fly += dt; s.x += (s.vx || 500) * dt * (1 + s.fly * 2); s.y += (s.vy || -260) * dt; s.r += dt * 8; if (s.fly > 1.1) stuck.splice(i, 1); } else if (s.kind === 'drop' && s.t > 1) s.y += dt * 9; }
 }
@@ -619,29 +618,29 @@ const freeBoard = () => { G.boardN++; const n = G.boardN; return pick([['color',
 function drive(dt) {
   const d = G.stopX - T.x; let want = T.lever < .05 ? 0 : 90 + T.lever * (VM - 90);
   if (!G.themeSet && T.x - G.legFrom > 1100) { G.themeSet = true; setTheme(G.spec.th); mood = G.spec.md; }
-  // 路上的事件
+  // events on the line
   let inT = 0; for (const e of G.ev) {
     const near = e.x - T.x;
-    if (e.k === 'sheep' && !e.done) { if (near < 520 && !e.said) { e.said = 1; talk('小羊挡路啦，按喇叭叫醒它们！', 3); cry('chick'); } want = min(want, max(0, (near - 190) * .85)); if (near < 1500) want = max(want, near > 420 ? 260 : 0); }
+    if (e.k === 'sheep' && !e.done) { if (near < 520 && !e.said) { e.said = 1; talk('小羊挡路啦，按喇叭叫醒它们！', 3); cry('sheep'); } want = min(want, max(0, (near - 190) * .85)); if (near < 1500) want = max(want, near > 420 ? 260 : 0); }
     if (e.k === 'tunnel') { if (near < 1100 && !e.said) { e.said = 1; talk('前面是山洞，快开灯！', 3); } if (T.x > e.x - 40 && T.x - nLen() < e.x1 && T.x < e.x1 + 160) inT = 1; if (T.x > e.x1 && !e.out) { e.out = 1; if (mw.night < .5) T.light = false; if (T.lever > .1) talk('出山洞啦！', 1); } }
     if (e.k === 'race' && T.x > e.x + 500 && !e.end) { if (!G.rival) { G.rival = { rel: -620, t: 0, lv: pick(LIVS.filter(l => l !== T.lv)), y: 0, wave: 0 }; talk('旁边来了一列火车，和它比一比！', 3); }
       const r = G.rival; r.t += dt; const end = T.x > e.x1 - 1900; r.rel += ((end ? (r.lose === undefined ? (r.lose = T.lever > .55) : r.lose) ? -420 : 520 : clamp((VM * .72 - T.v) * .28, -190, 260) - clamp((r.rel + 60) * .35, -260, 90)) * dt); r.wave = max(0, r.wave - dt); if (T.x > e.x1 - 400) { e.end = 1; if (r.lose) { Kit.sfx.win(); talk('我们更快，赢啦！', 2); } G.rival = null; } }
     if (['leaf', 'drops', 'flakes'].includes(e.k) && T.x > e.x && T.x < e.x1 && !e.done) { const kind = { leaf: 'leaf', drops: 'drop', flakes: 'flake' }[e.k]; e.n = e.n || 0; const lim = 24 * (T.x - e.x) / 1200; if (e.n < min(24, lim)) { e.n++; stuck.push({ kind, x: W * (.06 + random() * .86), y: TY * (.12 + random() * .95), r: random() * 6, t: 0, c: random() * 4 | 0, s: .8 + random() * .7 }); if (e.n % 3 === 0) Kit.noise({ d: .06, v: .08, freq: 1500 }); } if (e.n >= 10 && !e.said) { e.said = 1; talk({ leaf: '好多落叶呀，打开雨刷！', drop: '下雨看不清，打开雨刷！', flake: '雪花贴满啦，打开雨刷！' }[kind], 3); } }
   }
   tunnelK = clamp(tunnelK + (inT ? dt * 2.4 : -dt * 2.4), 0, 1);
-  // 进站：自动帮忙减速，慢慢滑进停车区；拉杆到底就停
-  // 自由开车：推杆过半就直通；拉下来就停。已经来不及停（到了站边才拉）就算直通，绝不能停在没有站台的地方
+  // arriving: brake automatically and glide into the stopping zone; lever right down stops
+  // Free driving: lever past half passes through, pulled down stops. Too late to stop (only pulled at the platform) counts as passing through; never stop where there is no platform
   if (G.free && !G.pass && !G.help && d < 240 && T.lever > .5) G.pass = 1;
-  const express = G.free && !G.help && (G.pass || T.lever > .5); // G.help：上一站想停没停住，这一站自动帮他停
+  const express = G.free && !G.help && (G.pass || T.lever > .5); // G.help: wanted to stop last time but missed it, so this time it stops automatically
   if (express) { if (d < -500) return passStation(T.lever <= .5); if (d < 1700) want = min(want, 620); if (G.pass) want = max(want, 450); }
   else if (d < 1600) { want = min(want, 135 + max(0, d - 170) * .72); if (T.lever < .05) want = max(want, d > 170 ? min(420, 100 + (d - 80) * .5) : d > 70 ? 95 : 0); if (d < -95) want = 0; }
   if (d < 2100 && !G.said.near) { G.said.near = 1; dingdong(); setTimeout(() => G && G.phase === 'drive' && talk(`前方到站，${G.spec.name}！` + (G.free && T.lever > .5 ? '想停车就拉下推杆！' : ''), 3), 1000); }
   if (d < 900 && T.lever > .05 && !G.said.brake && !express) { G.said.brake = 1; talk('慢一点，把推杆拉下来！', 3); }
   const a = want > T.v ? 300 : max(d < 260 ? 330 : 620, !express && d > 40 && d < 1600 ? (T.v * T.v - 135 * 135) / (2 * max(60, d - 110)) : 0); T.v += clamp(want - T.v, -a * dt, a * dt); if (T.v < 2 && want === 0) T.v = 0;
-  if (!express && d < -120) { T.v = 0; T.x = G.stopX + 120; } // 保险：任何情况都不会冲出站台
+  if (!express && d < -120) { T.v = 0; T.x = G.stopX + 120; } // safety net: never run past the platform
   if (T.v === 0 && !express && d < 175 && (T.lever < .05 || d < -80)) arrived();
 }
-// 直通一站，排好下一段。本来想停却没停下的，下一站放近一点
+// pass through and queue the next stretch; if a stop was missed, the next station comes sooner
 function passStation(missed) {
   G.leg++; G.pass = 0; G.help = missed; G.name = G.spec.name; let [th, md, evs, name] = nextLegSpec(); if (missed) evs = [];
   G.ev = G.ev.filter(e => e.x1 > T.x - 3000); G.legFrom = T.x; G.stopX = layEvents(evs, T.x + 3400); G.themeSet = false; G.spec = { th, md, name }; G.said = {};
@@ -654,7 +653,7 @@ function horn() {
 }
 function shoo(e) { e.done = 1; e.sheep.forEach((s, i) => s.t = -i * .16); for (let i = 0; i < 3; i++) { Kit.tone({ freq: 520 - i * 50, to: 440 - i * 40, t: .15 + i * .2, d: .28, v: .06, type: 'sawtooth' }); } setTimeout(() => talk('谢谢小羊！', 1), 700); }
 
-/* ========== 13. 触控 ========== */
+/* ========== 13. touch ========== */
 const inC = (c, x, y, pad = 12) => hypot(x - c.x, y - c.y) < c.r + pad;
 function down(id, x, y) {
   const idle0 = idle; idle = 0; fx.push({ k: 'tap', x, y, t: 0, d: .4 }); audioInit();
@@ -678,7 +677,7 @@ function down(id, x, y) {
   }
   ptr.set(id, { k: 'swipe' }); poke(x, y);
 }
-// 点风景、点火车、点乘客都有反应
+// scenery, train and passengers all respond to a tap
 function poke(x, y) {
   const wx = (x - cam.nx) / cam.s + T.x, wy = (y - TY) / cam.s;
   if (G) for (const w of G.walkers) if (hypot(x - w.x, y - w.y + 60) < 70) { w.hop = time; cry(w.k); return; }
@@ -708,8 +707,8 @@ function up(id, cancel) {
   const q = ptr.get(id); if (!q) return; ptr.delete(id); if (q.k !== 'pax') return; const p = q.p; p.over = -1; if (p.st !== 'drag') return;
   p.x = p.px; p.y = p.py + 30; const c = cancel ? -1 : carAt(p.px, p.py - 40);
   if (c < 0) { p.st = 'wait'; if (!cancel && hypot(p.px - q.x, p.py - q.y) < 20) p.hop = 1; return; }
-  if (fits(p.lab, T.labs[c])) { p.st = 'go'; p.t = 0; p.car = c; p.sx = p.x; p.sy = p.y; const n = G.board.pax.filter(p => p.st === 'go' || p.st === 'done').length; Kit.tone({ freq: 523 * 2 ** (PENTA[min(n, 7)] / 12), d: .3, v: .2 }); Kit.tone({ freq: 784 * 2 ** (PENTA[min(n, 7)] / 12), t: .08, d: .4, v: .14 }); const [dx, dy] = doorPos(c); for (let i = 0; i < 8; i++) fx.push({ k: 'spark', x: dx + (random() - .5) * 90, y: dy + (random() - .5) * 100, t: -random() * .3, d: .6, c: '#ffe07a' }); if (p.lab.t === 'add') talk(`${p.lab.a}加${p.lab.b}等于${p.lab.a + p.lab.b}！`, 2); else talk(pick(['谢谢！', '上车啦！', '真棒！', '对啦！', `${KINDS[p.k][2]}上车！`]), 1); }
-  else { p.st = 'wait'; p.wrong++; T.kick[c] = .6; Kit.sfx.oops(); if (p.lab.t === 'add') talk(`数一数，${p.lab.a}加${p.lab.b}，去${p.lab.a + p.lab.b}号车厢！`, 2); else if (p.wrong > 1) talk(`找${labSay(p.lab)}！`, 2); }
+  if (fits(p.lab, T.labs[c])) { p.st = 'go'; p.t = 0; p.car = c; p.sx = p.x; p.sy = p.y; const n = G.board.pax.filter(p => p.st === 'go' || p.st === 'done').length; Kit.tone({ freq: 523 * 2 ** (PENTA[min(n, 7)] / 12), d: .3, v: .2 }); Kit.tone({ freq: 784 * 2 ** (PENTA[min(n, 7)] / 12), t: .08, d: .4, v: .14 }); const [dx, dy] = doorPos(c); for (let i = 0; i < 8; i++) fx.push({ k: 'spark', x: dx + (random() - .5) * 90, y: dy + (random() - .5) * 100, t: -random() * .3, d: .6, c: '#ffe07a' }); if (p.lab.t === 'add') talk(`${p.lab.a}加${p.lab.b}，等于${p.lab.a + p.lab.b}！`, 2); else talk(pick(['谢谢！', '上车啦！', '真棒！', '对啦！', `${KINDS[p.k][2]}上车！`]), 1); }
+  else { p.st = 'wait'; p.wrong++; T.kick[c] = .6; Kit.sfx.oops(); if (p.lab.t === 'add') talk(`数一数，${p.lab.a}加${p.lab.b}，去${p.lab.a + p.lab.b}号车厢！`, 2); else if (p.wrong > 1) talk(`找一找，${labSay(p.lab)}！`, 2); }
 }
 cvs.addEventListener('pointerdown', e => { e.preventDefault(); down(e.pointerId, e.clientX, e.clientY); });
 addEventListener('pointermove', e => move(e.pointerId, e.clientX, e.clientY)); addEventListener('pointerup', e => { audioInit(); up(e.pointerId); }); addEventListener('pointercancel', e => up(e.pointerId, true)); addEventListener('blur', () => { for (const id of [...ptr.keys()]) up(id, true); });
@@ -717,8 +716,8 @@ function setLiv(k) { T.lv = k; prog.liv = 1; Kit.store.set('train.liv', k); Kit.
 const showLight = () => G?.phase === 'drive' && (T.light || tunnelK > .1 || !!G.ev.find(e => e.k === 'tunnel' && T.x > e.x - 1300 && T.x < e.x1) || mw.night > .6);
 const showWipe = () => G?.phase === 'drive' && (wipe >= 0 || stuck.filter(s => !s.fly).length > 5);
 
-/* ========== 14. 画面 ========== */
-var sunHi = -9, G_out = 0, stK = 0; // stK：停站时远景收掉小物件、起薄雾
+/* ========== 14. picture ========== */
+var sunHi = -9, G_out = 0, stK = 0; // stK: when stopped, distant small objects fade and a light mist rises
 function skyC(m) {
   if (skies[m]) return skies[m]; const c = mk(W, H), q = c.getContext('2d'), pal = { day: ['#6da5ac', '#88b9b7', '#a8ccc0', '#cadcc6', '#e8e6c8', '#fcecc4'], sunset: ['#5b5a7c', '#8a6883', '#bd7a78', '#dd9270', '#f0b27c', '#fbd79c'], night: ['#14243c', '#1a2d49', '#223957', '#2c4766', '#395877', '#4b6c89'], rain: ['#8b9da6', '#98a9b0', '#a7b6ba', '#b6c3c5', '#c6d0cf', '#d6dcd8'], snow: ['#b3c2cf', '#c1cdd8', '#cfd9e1', '#dde4e9', '#eaeeef', '#f5f5f1'] }[m];
   const os = SC; SC = 1; const [x, y] = sunPos(), R = hypot(W, H); q.fillStyle = pal[0]; q.fillRect(0, 0, W, H);
@@ -762,7 +761,7 @@ function drawItem(it, nt, hid) {
   }
   putR(g, s, x, y, k, r, nt, k * flip);
 }
-/* ---- 铁轨、桥、山洞、站台 ---- */
+/* ---- track, bridges, tunnels, platforms ---- */
 const bedSpr = () => spr('bed', 402, 74, 0, 16, g => {
   const wavy = (y, a) => { const p = new Path2D(); p.moveTo(-20, 0); p.lineTo(-20, y); for (let x = -20; x < 420; x += 20) p.quadraticCurveTo(x + 10, y + a, x + 20, y); p.lineTo(420, 0); p.closePath(); return p; };
   P(g, wavy(46, 9), '#6f6a72', { e: 1, d: 3, b: 6 }); P(g, wavy(27, 8), '#837d85', { e: 0, b: 3, s: .2 });
@@ -792,7 +791,7 @@ function tunnelBack(e, nt) {
   const gem = [0, 1, 2, 3, 4].map(i => spr('bury' + i, 240, 150, 120, 75, BURY[i], 1.4));
   for (let i = 0, x = e.x + 330; x < e.x1 - 250; x += 330, i++) { const [sx] = w2s(x, 0); if (sx > -160 && sx < W + 160) put(g, gem[i % 5], sx, lerp(h - 192 * s, 100, i & 1 ? .66 : .28), s * .95, nt * .8); }
   for (let q = 0; q < 2; q++) { g.lineWidth = 2; g.strokeStyle = 'rgba(255,245,220,.1)'; g.beginPath(); for (let sx = max(x0, -20); sx < min(x1, W + 20); sx += 24) { const wx = (sx - cam.nx) / cam.s + T.x, y = lerp(h - 192 * s, 90, .3 + q * .4) + sin(wx * .004 + q * 2) * 26; sx < max(x0, -20) + 12 ? g.moveTo(sx, y) : g.lineTo(sx, y); } g.stroke(); }
-  // 剖开的洞
+  // opening in the cutaway
   const ch = 192 * s, p = new Path2D(); p.moveTo(x0, h + 8); p.lineTo(x0, h - ch + 36 * s); p.quadraticCurveTo(x0, h - ch, x0 + 36 * s, h - ch); const st = 90 * s; for (let x = x0 + 36 * s, i = 0; x < x1 - 36 * s; x += st, i++) { const n = min(x + st, x1 - 36 * s); if (n > -100 && x < W + 100) p.quadraticCurveTo((x + n) / 2, h - ch + (i & 1 ? 20 : -12) * s, n, h - ch); else p.lineTo(n, h - ch); } p.quadraticCurveTo(x1, h - ch, x1, h - ch + 36 * s); p.lineTo(x1, h + 8); p.closePath(); g.lineWidth = 5; g.strokeStyle = tone('#d8c6a6'); g.stroke(p); g.fillStyle = T.light ? '#3a4a5c' : '#16202e'; g.fill(p);
   for (let i = 0, x = e.x + 160; x < e.x1 - 120; x += 125, i++) { const [sx, sy] = w2s(x, i & 1 ? -166 : -28); if (sx < -60 || sx > W + 60) continue; const c = ['#7fe3ff', '#ff9ede', '#b7ff9a', '#ffd873'][i % 4], near = T.light ? 1 : 0; if (near) { const cr = spr('cry' + i % 4, 90, 90, 45, 70, g => { for (const [a, l, w] of [[-.5, 34, 9], [.45, 38, 10], [0, 54, 12]]) { g.save(); g.rotate(a); P(g, D(`M${-w},0 L${-w * .8},${-l * .7} L0,${-l} L${w * .8},${-l * .7} L${w},0Z`), c, { e: 1.4, b: 12, s: .2 }); F(g, D(`M0,0 V${-l} L${w * .8},${-l * .7} L${w},0Z`), 'rgba(255,255,255,.4)'); g.restore(); } }); g.save(); g.translate(sx, sy); if (i & 1) g.scale(1, -1); const k = s * (1 + .06 * sin(time * 4 + i)); put(g, cr, 0, 0, k); g.restore(); }
     else { const bl = sin(time * 1.4 + i * 2) > .93 ? .1 : 1; F(g, circ(sx - 9 * s, sy - (i & 1 ? 0 : 40) * s, 6 * s, 7 * s * bl), '#ffe48a'); F(g, circ(sx + 9 * s, sy - (i & 1 ? 0 : 40) * s, 6 * s, 7 * s * bl), '#ffe48a'); F(g, circ(sx - 8 * s, sy - (i & 1 ? 0 : 40) * s, 2.6 * s, 4 * s * bl), INK); F(g, circ(sx + 10 * s, sy - (i & 1 ? 0 : 40) * s, 2.6 * s, 4 * s * bl), INK); } }
@@ -812,7 +811,7 @@ function platFront(st) {
   { const nt = dayNight(); if (nt > .02) { g.globalAlpha = nt * .68; g.fillStyle = '#1b3049'; g.fillRect(x0, y, wd, H - y); g.globalAlpha = 1; } }
   { const hh = H - y, warm = dayNight() > .5 ? '226,170,92' : mw.sunset > .5 ? '255,196,140' : '255,246,214', gr = g.createLinearGradient(0, y, 0, H); gr.addColorStop(0, `rgba(${warm},${dayNight() > .5 ? .26 : .75})`); gr.addColorStop(1, `rgba(${warm},0)`); g.fillStyle = gr; const n = floor(len / 320); for (let i = 0; i < n; i++) for (const q of [34, 126, 218]) { const a = x0 + (i * 320 + q) * s, w = 68 * s, k = hh * .55; if (a > W + 100 || a + k * 2 < -200) continue; g.beginPath(); g.moveTo(a, y + 18); g.lineTo(a + w, y + 18); g.lineTo(a + w + k, H); g.lineTo(a + k - w * .1, H); g.fill(); } } g.restore(); 
 }
-// 停车区：发光的金框，正好框住车头
+// stopping zone: a glowing gold frame that fits the locomotive exactly
 function stopZone() {
   if (G.phase !== 'drive' || G.stopX - T.x > 3000) return; const [x, y] = w2s(G.stopX, 0), s = cam.s, q = .5 + .5 * sin(time * 5), close = abs(G.stopX - T.x) < 42, w = (HL + 34) * s, h = 172 * s, c = close ? '#7dff9a' : '#ffd94a';
   const X = x - w + 18 * s, Y = y - h + 6, gr = g.createLinearGradient(0, Y, 0, Y + h); gr.addColorStop(0, close ? 'rgba(170,235,190,.12)' : 'rgba(255,226,140,.1)'); gr.addColorStop(1, close ? 'rgba(170,235,190,.75)' : 'rgba(255,214,110,.78)'); g.save(); g.globalAlpha = .72 + q * .28; g.fillStyle = gr; g.fill(rr(X, Y, w, h, 26 * s)); g.lineWidth = 3.4; g.strokeStyle = close ? '#e4ffe6' : '#fff3cd'; g.stroke(rr(X, Y, w, h, 26 * s)); g.restore();
@@ -822,7 +821,7 @@ function drawTrain(nt, tr = T, ox = 0) {
   const s = cam.s, sp = T.v / VM, L = LIV[tr.lv], n = tr.n, hov = L.head === 'mag' ? -5 - sin(time * 3) * 2 : 0;
   if (L.head === 'mag') { const [a] = w2s(T.x - nLen() + 6, 0); g.globalAlpha = .55 + .2 * sin(time * 6); g.fillStyle = '#7ff0ff'; g.fillRect(a, TY - 9 * s, (nLen() - 30) * s, 7 * s); g.globalAlpha = 1; }
   const wob = i => sin(time * 13 + i * 1.9) * sp * 1.7 + hov, wh = wheelSpr(0);
-  // 车尾：反过来的车头，通常露一点在屏幕左边
+  // rear: a reversed locomotive, usually just visible at the left edge
   if (L.head === 'emu' || L.head === 'mag') { const [x] = w2s(carX(0), 0); if (x > 0) { if (L.head === 'emu') for (const a of [48, 196]) for (const b of [-18, 18]) putR(g, wh, x - (a + b) * s, TY - 14 * s, s, T.wheel, nt); g.save(); g.translate(x + 2 * s, TY + wob(-1) * s); g.scale(-1, 1); put(g, headSprT(tr.lv), 0, 0, s, nt); g.restore(); } }
   for (let i = 0; i < n; i++) {
     const [x] = w2s(carX(i), 0); if (x > W || x + CW * s < 0) continue; g.save(); g.translate(x + CW * s / 2, TY); g.rotate(-T.acc * .012); g.translate(-x - CW * s / 2, -TY); const lab = tr.labs[i], c = lab?.t === 'color' ? lab.c : '', kk = T.kick[i], y = TY + wob(i) * s - abs(sin(kk * PI * 2)) * kk * 12 * s, sq = 1 + sin(kk * PI * 3) * kk * .04;
@@ -832,7 +831,7 @@ function drawTrain(nt, tr = T, ox = 0) {
     const dr = doorSpr(tr.lv, c), o = ease(T.door) * 23 * s; g.save(); g.beginPath(); g.rect(x + 79 * s, y - 112 * s, 48 * s, 88 * s); g.clip(); put(g, dr, x + 79 * s - o, y - 27 * s, s, nt); put(g, dr, x + 103 * s + o, y - 27 * s, s, nt); g.restore();
     if (T.light && tunnelK > .1) { g.globalAlpha = .12; g.fillStyle = '#ffe9a0'; g.fillRect(x, y - 125 * s, CW * s, 95 * s); g.globalAlpha = 1; } g.restore();
   }
-  // 受电弓
+  // pantograph
   if (L.head === 'emu') { const pn = spr('panto', 80, 60, 40, 50, g => { S(g, D('M-22,0 L6,-20 L-12,-38 M-26,-40 H8 M-28,2 H20'), '#3f3a4a', 4.4); }); const [x] = w2s(carX(n - 1) + 60, 0); put(g, pn, x, TY - 130 * s + wob(n - 1), s, nt); }
   const [hx] = w2s(T.x - HL, 0), hy = TY + wob(9) * s - (T.honk > 0 ? abs(sin(T.honk * 20)) * 3 : 0);
   if (L.head === 'emu') for (const a of [30, 66, 178, 214]) putR(g, wh, hx + a * s, TY - 14 * s, s, T.wheel, nt); if (L.head === 'diesel') for (const a of [28, 58, 88, 202, 232, 262]) putR(g, wh, hx + a * s, TY - 14 * s, s, T.wheel, nt);
@@ -859,7 +858,7 @@ function weather(dt) {
   const sn = max(mw.snow, stage.cur?.name === 'snow' && mood === 'night' ? mw.night : 0); if (sn > .02 && tunnelK < .9) { const f = spr('flake', 40, 40, 20, 20, g => { const p = new Path2D(); for (let i = 0; i < 6; i++) { const a = i * PI / 3, c = cos(a), s = sin(a); p.moveTo(0, 0); p.lineTo(c * 15, s * 15); for (const b of [-.6, .6]) { p.moveTo(c * 8, s * 8); p.lineTo(c * 8 + cos(a + b) * 6, s * 8 + sin(a + b) * 6); } } S(g, p, '#fff', 3); }); g.globalAlpha = sn * (1 - tunnelK); for (let i = 0; i < 60; i++) { const z = .4 + (i % 6) * .16, x = ((i * 137.5 - time * (30 + T.v * .7) * z + sin(time + i) * 20) % (W + 80) + W + 80) % (W + 80) - 40, y = (i * 71.3 + time * 90 * z) % (H + 40) - 20; g.drawImage(f.c, x, y, 34 * z, 34 * z); } g.globalAlpha = 1; }
   if (mw.sunset > .02) { g.globalAlpha = mw.sunset * .07; g.fillStyle = '#ff8a4c'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
 }
-/* ---- 光：一屏一个光源。空气染色、日晕、影子色都跟着天色走 ---- */
+/* ---- Light: one source per screen. Air tint, sun halo and shadow colour follow the sky ---- */
 const AIR = { day: ['246,232,190', .3, '255,216,138', .62, '30,62,70'], sunset: ['240,158,108', .52, '255,190,110', .72, '66,34,66'], night: ['44,74,104', .5, '170,200,214', .26, '8,18,34'], rain: ['172,186,188', .42, '226,232,226', .24, '34,50,60'], snow: ['224,230,232', .4, '255,250,236', .5, '52,72,96'] };
 const lightC = {};
 function lightSpr(m) {
@@ -874,14 +873,14 @@ function air(i, q = 1) { const y = TY * .12; for (const m in mw) if (mw[m] > .01
 function glow(k, sz) { const [x, y] = sunPos(); for (const m in mw) if (mw[m] > .01) { const R = hypot(W, H) * sz, yy = y + mw.sunset * H * .16; g.globalAlpha = mw[m] * AIR[m][3] * k; g.globalCompositeOperation = 'screen'; g.drawImage(lightSpr(m).b, x - R, yy - R, R * 2, R * 2); } g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; }
 function vignette() { for (const m in mw) if (mw[m] > .01) { g.globalAlpha = mw[m]; g.drawImage(lightSpr(m).c, 0, 0, W, H); } g.globalAlpha = 1; }
 const shadeCol = () => { let r = 0, a = 0, b = 0, t = 0; for (const m in mw) { const c = AIR[m][4].split(','); r += c[0] * mw[m]; a += c[1] * mw[m]; b += c[2] * mw[m]; t += mw[m]; } return `${r / t | 0},${a / t | 0},${b / t | 0}`; };
-// 列车的影子：身后一层虚影（投在纸景上）+ 地上一道斜长影
+// train shadow: a faint layer behind it (on the paper scenery) and a long slanted one on the ground
 function trainShadow() {
   const s = cam.s, [x0] = w2s(carX(0) - 40, 0), [x1] = w2s(T.x, 0), c = shadeCol(), k = 1 - tunnelK * .6;
   const bl = spr('blur', 128, 128, 0, 0, g => { g.shadowColor = '#000'; g.shadowBlur = 30; g.shadowOffsetX = 400; F(g, rr(30 - 400, 30, 68, 68, 14), '#000'); }, 1); if (!bl.t) { bl.t = 1; const q = bl.c.getContext('2d'); q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#1c2c3c'; q.fillRect(0, 0, 128, 128); }
   g.globalAlpha = .5 * k; const L = max(-60, x0), w = x1 - L + 34 * s; g.drawImage(bl.c, 34, 0, 30, 128, L, TY - 168 * s, w - 190 * s, 200 * s); g.drawImage(bl.c, 64, 0, 64, 128, L + w - 190 * s, TY - 150 * s, 200 * s, 182 * s); g.globalAlpha = 1;
   const d = 86 * s, gr = g.createLinearGradient(0, TY, 0, TY + d); gr.addColorStop(0, `rgba(${c},.62)`); gr.addColorStop(.35, `rgba(${c},.4)`); gr.addColorStop(1, `rgba(${c},0)`); g.fillStyle = gr; g.beginPath(); g.moveTo(x0, TY + 2); g.lineTo(x1 - 26 * s, TY + 2); g.quadraticCurveTo(x1 - 70 * s, TY + d * .5, x1 - 150 * s, TY + d); g.lineTo(x0 - 120 * s, TY + d); g.fill();
 }
-// 空气里慢慢飘的光尘
+// dust drifting in the light
 function motes() { const c = mw.night > .5 ? '#ffe9a8' : '#fff6da'; g.fillStyle = c; for (let i = 0; i < 18; i++) { const z = .5 + (i % 4) * .3, x = ((i * 211.3 - scroll * .5 * z - time * 9 * z) % (W + 40) + W + 40) % (W + 40) - 20, y = TY * (.25 + (i * 53 % 100) / 140) + sin(time * .7 + i) * 16; g.globalAlpha = (.2 + .25 * sin(time * 1.3 + i * 2)) * (1 - tunnelK); g.beginPath(); g.arc(x, y, 1.6 + z * 1.6, 0, TAU); g.fill(); } g.globalAlpha = 1; }
 function speedLines() { const q = clamp((T.v / VM - .55) / .45, 0, 1); if (q <= 0) return; g.fillStyle = '#fffaf0'; for (let i = 0; i < 16; i++) { const l = 120 + (i % 4) * 90, sp = 1700 + (i % 5) * 380, x = W + 300 - ((time * sp + i * 523) % (W + 700)), y = TY * (.2 + (i * 37 % 100) / 100 * .98); g.globalAlpha = q * (.16 + (i % 3) * .08); g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y - 2.2); g.lineTo(x + l, y + 2.2); g.fill(); } g.globalAlpha = 1; }
 const LEAFC = ['#c9633f', '#dda14a', '#b8443a', '#b98a45'];
@@ -889,7 +888,7 @@ function drawStuck() {
   for (const s of stuck) { const sp = s.kind === 'leaf' ? spr('leaf' + s.c, 110, 110, 55, 55, g => { P(g, D('M0,-44 L10,-24 L28,-32 L24,-12 L44,-6 L26,8 L30,22 L10,18 L2,30 L-10,18 L-30,22 L-26,8 L-44,-6 L-24,-12 L-28,-32 L-10,-24Z'), LEAFC[s.c], { e: 2.4 }); S(g, D('M0,44 V-26 M0,8 L-24,-4 M0,8 L24,-4 M0,-6 L-14,-20 M0,-6 L14,-20'), 'rgba(255,240,200,.6)', 3); }) : s.kind === 'drop' ? spr('drop', 70, 90, 35, 50, g => { P(g, D('M0,-36 C10,-14 22,-4 22,10 A22,22 0 0 1 -22,10 C-22,-4 -10,-14 0,-36Z'), '#a3c3cd', { e: 1.4 }); S(g, D('M-11,8 Q-12,18 -2,22'), '#fff', 5); }) : spr('bigflake', 100, 100, 50, 50, g => { const p = new Path2D(); for (let i = 0; i < 6; i++) { const a = i * PI / 3, c = cos(a), q = sin(a); p.moveTo(0, 0); p.lineTo(c * 40, q * 40); for (const r of [16, 28]) for (const b of [-.7, .7]) { p.moveTo(c * r, q * r); p.lineTo(c * r + cos(a + b) * 13, q * r + sin(a + b) * 13); } } S(g, p, '#7fa6d8', 11); S(g, p, '#fff', 6); }); const k = s.s * back(clamp(s.t * 5, 0, 1)); putR(g, sp, s.x, s.y, k, s.kind === 'drop' && !s.fly ? 0 : s.r); }
   if (wipe >= 0) { g.save(); g.translate(W / 2, H * 1.05); g.rotate(wipeAng()); const L = hypot(W / 2, H) * .98; g.lineCap = 'round'; for (const [w, c] of [[15, '#fbf6ea'], [12, INKB]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -L * .45); g.stroke(); } for (const [w, c] of [[20, '#fbf6ea'], [17, tone('#41566a')]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(0, -L * .4); g.lineTo(0, -L); g.stroke(); } g.restore(); }
 }
-/* ---- 乘客 ---- */
+/* ---- passengers ---- */
 function longShadow(x, y, k) { const c = shadeCol(), gr = g.createLinearGradient(x, y, x + 120 * k, y - 26 * k); gr.addColorStop(0, `rgba(${c},.34)`); gr.addColorStop(1, `rgba(${c},0)`); g.fillStyle = gr; g.beginPath(); g.moveTo(x - 24 * k, y - 2 * k); g.quadraticCurveTo(x + 40 * k, y - 34 * k, x + 118 * k, y - 46 * k); g.quadraticCurveTo(x + 146 * k, y - 26 * k, x + 118 * k, y - 14 * k); g.quadraticCurveTo(x + 40 * k, y + 8 * k, x - 10 * k, y + 5 * k); g.fill(); }
 function drawPax() {
   const s = ps(), ls = [...G.board.pax].sort((a, b) => (a.st === 'drag') - (b.st === 'drag'));
@@ -909,7 +908,7 @@ function drawSigns() {
     put(g, labSpr(lab), x, y, k);
   }
 }
-/* ---- 控件 ---- */
+/* ---- controls ---- */
 const INKB = '#34495c', line = (g, d, w = 4, c = INKB) => S(g, D(d), c, w);
 const disc = (key, r, main, fn) => spr('btn' + key + (main ? 1 : 0), r * 2 + 40, r * 2 + 40, r + 20, r + 20, g => { P(g, circ(0, 0, r * .96), main ? '#c33d2c' : '#fbf6ea', { e: 1, b: 12, s: .34, d: 5 }); S(g, circ(0, 0, r * .84), main ? 'rgba(255,240,220,.35)' : 'rgba(52,73,92,.13)', 1.4); fn(g, r); }, DPR > 1 ? 2 : 1.4);
 const ICON = {
@@ -947,7 +946,7 @@ function finishUI(u) {
   const st = spr('bigstar', 150, 150, 75, 75, g => { star(g, 0, 4, 58, '#dc9a35', 2); star(g, 0, 4, 40, '#ecba62', 1); }, 2), cx = W / 2, cy = max(130, TY * .27); for (let i = 0; i < 3; i++) { const q = back(clamp((G.t - .25 - i * .28) / .4, 0, 1)); if (q > 0) putR(g, st, cx + (i - 1) * 140, cy + (i === 1 ? -22 : 0) + sin(time * 2.5 + i) * 4, q * (i === 1 ? 1.12 : .92), (i - 1) * .16); if (!G['s' + i] && G.t > .3 + i * .28) { G['s' + i] = 1; Kit.tone({ freq: 784 * 2 ** (i * 4 / 12), d: .4, v: .2 }); } }
   const k = back(clamp((G.t - .8) / .4, 0, 1)); if (G.t > .8) { button('next', u.next, 1, { k, glow: 1 }); button('again', u.again, 0, { k }); button('map', u.home, 0, { k }); }
 }
-/* ---- 特效 ---- */
+/* ---- effects ---- */
 function drawFx() {
   for (const f of fx) { if (f.t < 0) continue; const q = f.t / f.d; switch (f.k) {
     case 'tap': g.globalAlpha = (1 - q) * .8; g.lineWidth = 6 * (1 - q) + 1; g.strokeStyle = '#fffbe8'; g.beginPath(); g.arc(f.x, f.y, 14 + q * 46, 0, TAU); g.stroke(); break;
@@ -960,7 +959,7 @@ function drawFx() {
     case 'boom': { const o = 1 - (1 - q) ** 3; g.globalAlpha = clamp((1 - q) * 2.2, 0, 1); g.save(); g.translate(f.x, f.y); g.rotate(q * .5); for (let j = 0; j < 2; j++) for (let i = 0; i < 10; i++) { const a = i * TAU / 10 + j * .31, r = f.r * o * (j ? .55 : 1); g.save(); g.rotate(a); g.translate(r, 0); g.fillStyle = CREAM; g.beginPath(); g.ellipse(0, 0, f.r * .19 + 2, f.r * .085 + 2, 0, 0, TAU); g.fill(); g.fillStyle = j ? '#f6dfae' : f.c; g.beginPath(); g.ellipse(0, 0, f.r * .19, f.r * .085, 0, 0, TAU); g.fill(); g.restore(); } F(g, circ(0, 0, f.r * .16 * (1 - q)), '#fff3c4'); g.restore(); break; }
   } g.globalAlpha = 1; }
 }
-/* ---- 示范小手 ---- */
+/* ---- demo hand ---- */
 const HAND = () => spr('hand', 130, 150, 44, 16, g => { P(g, D('M-13,4 Q-13,-10 0,-10 Q13,-10 13,4 V46 Q20,36 31,42 Q38,38 47,46 Q56,43 62,54 Q70,76 58,102 Q52,116 30,116 H8 Q-10,114 -20,94 L-34,68 Q-38,56 -28,54 Q-20,54 -13,66Z'), '#ffe0bd', { e: 3.4, b: 10, s: .45 }); S(g, D('M13,46 V62 M30,46 V62 M47,50 V64'), '#e0a878', 3); F(g, rr(-7, -5, 14, 13, 6), '#ffc9b0'); P(g, D('M4,112 L34,114 L36,130 H0Z'), RED, { e: 2 }); }, 2);
 function hint() {
   if (ptr.size || !G) return null; const u = ui(), first = G.i < 2, ph = G.phase, l = u.lev, wait = idle > 6;
@@ -974,7 +973,7 @@ let hintT = 0, hintK = '';
 function drawHint(dt) {
   const h = hint(); if (!h) { hintT = 0; return; } const key = h[0] + round(h[1] / 40); if (key !== hintK) { hintK = key; hintT = 0; } hintT += dt; const q = hintT % 2 / 2, [, x0, y0, x1, y1] = h; let x = x0, y = y0, k = 1, a = 1; if (h[0] === 'drag') { const m = ease(clamp((q - .18) / .55, 0, 1)); x = lerp(x0, x1, m); y = lerp(y0, y1, m); a = q < .12 ? q / .12 : q > .84 ? (1 - q) / .16 : 1; k = q > .1 && q < .78 ? .92 : 1.08; for (let i = 0; i < 7; i++) { g.globalAlpha = .7 * a; F(g, circ(lerp(x0, x1, i / 6), lerp(y0, y1, i / 6), i / 6 < m ? 7 : 5), i / 6 < m ? '#ffe25a' : '#fff'); } } else { const m = (hintT * 1.5) % 1; k = m < .4 ? 1.12 - .24 * sin(m / .4 * PI) : 1.12; y += k < 1 ? 0 : 6; g.globalAlpha = m < .6 ? 0 : (1 - m) * 1.6; } g.globalAlpha = clamp(a, 0, 1); put(g, HAND(), x, y, k * .95); g.globalAlpha = 1;
 }
-/* ---- 开始画面：红色剪纸画框 ---- */
+/* ---- title: a red paper-cut frame ---- */
 function mkFrame() {
   const c = mk(W * DPR, H * DPR), q = c.getContext('2d'), os = SC; SC = DPR; q.scale(DPR, DPR); const m = min(W, H), land = W > H, bx = land ? m * .085 : m * .06, layers = [['#6f1f1e', 0], ['#8f2a25', 1], ['#b53a2c', 2]];
   const hole = i => { const g_ = (2 - i) * m * .022, x0 = bx - g_, y0 = m * .1 - g_, x1 = W - bx + g_, y1 = H - m * .075 + g_, r = m * .17, p = new Path2D(); p.moveTo(x0 + r, y0); p.lineTo(x1 - r, y0); p.quadraticCurveTo(x1 - r, y0 + r * .5, x1 - r * .5, y0 + r * .5); p.quadraticCurveTo(x1 - r * .5, y0 + r, x1, y0 + r); p.lineTo(x1, y1 - r); p.quadraticCurveTo(x1 - r * .5, y1 - r, x1 - r * .5, y1 - r * .5); p.quadraticCurveTo(x1 - r, y1 - r * .5, x1 - r, y1); p.lineTo(x0 + r, y1); p.quadraticCurveTo(x0 + r, y1 - r * .5, x0 + r * .5, y1 - r * .5); p.quadraticCurveTo(x0 + r * .5, y1 - r, x0, y1 - r); p.lineTo(x0, y0 + r); p.quadraticCurveTo(x0 + r * .5, y0 + r, x0 + r * .5, y0 + r * .5); p.quadraticCurveTo(x0 + r, y0 + r * .5, x0 + r, y0); p.closePath(); return p; };
@@ -991,7 +990,7 @@ function drawTitle(dt) {
   if (o) { G_out += dt; if (G_out > .7) { G_out = 0; startLevel(prog.last === undefined ? 0 : prog.last); } }
 }
 const m1 = () => min(W, H) / 820 * (W > H ? .74 : 1), playY = () => H * (W > H ? .815 : .83);
-/* ---- 路线图 ---- */
+/* ---- route map ---- */
 let minis = {};
 function mini(name, md) { const k = name + md; if (minis[k]) return minis[k]; const base = minis[name] || (minis[name] = (() => { const s = .3, c = mk(TW * s, 170), q = c.getContext('2d'), os = SC, ol = LT; SC = s; LT = []; q.setTransform(s, 0, 0, s, 0, 162); for (let i = 0; i < 5; i++) THEMES[name].d[i](q, rng(i * 77 + name.length * 13 + name.charCodeAt(0))); SC = os; const lt = LT; LT = ol; return { c, lt, k: s, n: null }; })()); return minis[k] = md === 'night' ? nightOf(base) : base.c; }
 const nodes = () => { const n = LEVELS.length + 1, land = W > H, cols = land ? 5 : 3, rows = ceil(n / cols), top = land ? 118 : 150, bot = land ? 158 : 170, r = min((W - 60) / cols * .36, (H - top - bot) / rows * .37, 82), out = []; for (let i = 0; i < n; i++) { const ro = floor(i / cols); let c = i % cols; const inRow = min(cols, n - ro * cols); if (ro & 1) c = cols - 1 - c; const gw = (W - 40) / cols; out.push({ x: 20 + gw * (c + .5) + (inRow < cols && !(ro & 1) ? 0 : 0), y: top + (H - top - bot) * (ro + .5) / rows + sin(i * 2.1) * r * .16, r }); } if (land) { const f = out[12]; f.x = (out[12].x + W * .82) / 2; f.r = r * 1.12; } else { const f = out[12]; f.x = W / 2; f.r = r * 1.1; } return out; };
@@ -1034,7 +1033,7 @@ T.labs = ['yellow', 'blue', 'green'].map(c => ({ t: 'color', c })); T.pax = [['p
 setTheme('jiangnan', true); layoutCam(true);
 Kit.loop(dt => { update(dt); render(dt); });
 
-/* ========== 测试接口（只读坐标 + 跳关） ========== */
+/* ========== Test interface (read-only coordinates and level jumps) ========== */
 window.__test = {
   get mode() { return mode; }, get level() { return G?.i; }, get phase() { return G?.phase; }, get done() { return G?.phase === 'finish'; }, get prog() { return prog; }, go: i => { G_out = 0; startLevel(i); }, map: openMap, theme: setTheme, mood: m => { mood = m; }, liv: k => { T.lv = k; },
   state() { const u = ui(); return { mode, W, H, phase: G?.phase, t: G?.t, leg: G?.leg, x: T.x, v: T.v, lever: T.lever, dist: G ? G.stopX - T.x : 0, light: T.light, stuck: stuck.length, theme: stage.cur?.name, sheep: !!G?.ev.some(e => e.k === 'sheep' && !e.done && e.x - T.x < 340 && e.x > T.x), tunnel: tunnelK, needLight: showLight() && !T.light && !!G?.ev.find(e => e.k === 'tunnel' && T.x > e.x - 1100 && T.x < e.x1), needWipe: showWipe() && wipe < 0, rival: !!G?.rival, stage: [G?.spec?.th, stage.cur?.name, stage.want, jobs.length, G?.themeSet], name: G?.name, walkers: G?.walkers.length, aboard: T.pax.length, station: (() => { const q = G?.stations.find(q => q.x === G.stopX) || G?.stations.at(-1); if (!q) return null; const L = max(nLen(), 760) + 420, x0 = w2s(q.x - nLen() - 250, 0)[0]; return { name: q.name, x0, x1: x0 + L * cam.s, off: T.x - q.x }; })(), perfect: G?.perfect, ui: { ...u, knob: { x: u.lev.x + u.lev.w / 2, y: knobY() }, levBot: u.lev.y + u.lev.h - 74, levTop: u.lev.y + 74 }, play: { x: W / 2, y: playY() }, nodes: nodes(), livs: LIVS.map((_, i) => livPos(i)), pax: G?.phase === 'board' ? G.board.pax.map(p => { const c = T.labs.findIndex(c => fits(p.lab, c)), [cx, cy] = doorPos(c); return { st: p.st, x: p.x, y: p.y - 60 * ps(), car: c, cx, cy }; }) : [], cars: T.labs.map((_, i) => doorPos(i)), pos: { nx: cam.nx, s: cam.s, TY } }; },

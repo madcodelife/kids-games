@@ -1,4 +1,4 @@
-// 公共底座：触控防误触、声音、中文语音、存档、画布、主循环、撒花。游戏里用 window.Kit。
+// Shared base: touch guards, sound, speech, saves, canvas, main loop, confetti. Games use window.Kit.
 (() => {
   const css = document.createElement('style');
   css.textContent = `html,body{margin:0;height:100%;overflow:hidden;position:fixed;inset:0;overscroll-behavior:none;
@@ -7,7 +7,7 @@
   document.head.append(css);
   for (const t of ['gesturestart', 'gesturechange', 'contextmenu', 'selectstart', 'dragstart'])
     document.addEventListener(t, e => e.preventDefault(), { passive: false });
-  // 双指缩放、双击放大都拦掉；pointer 事件不受影响
+  // Block pinch and double-tap zoom; pointer events are unaffected
   document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
   document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
 
@@ -16,7 +16,7 @@
     set(k, v) { try { localStorage.setItem('kidsgames.' + k, JSON.stringify(v)); } catch {} },
   };
 
-  let ctx = null, master = null, noiseBuf = null, speechReady = false;
+  let ctx = null, master = null;
   let muted = !!store.get('muted');
   function ac() {
     if (!ctx) {
@@ -27,81 +27,45 @@
       master = ctx.createGain();
       master.gain.value = muted ? 0 : 0.8;
       master.connect(comp).connect(ctx.destination);
-      noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-      const d = noiseBuf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
     return ctx;
   }
   function unlock() {
     const c = ac();
     if (c && c.state !== 'running') c.resume().catch(() => {});
-    if (!speechReady && window.speechSynthesis) {
-      speechReady = true;
-      try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
-    }
+    engine();
   }
-  // iOS 只认 touchend / click / pointerup 里的解锁
+  // iOS only unlocks audio from touchend / click / pointerup
   for (const t of ['pointerdown', 'pointerup', 'touchend', 'click']) document.addEventListener(t, unlock, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;
-    if (document.hidden) { ctx.suspend().catch(() => {}); try { speechSynthesis.cancel(); } catch {} }
+    if (document.hidden) { ctx.suspend().catch(() => {}); snd?.hush(); }
     else ctx.resume().catch(() => {});
   });
 
-  // 单音：freq 起始频率，to 滑到的频率，t 延迟秒，d 时长
-  function tone({ freq = 440, to, type = 'sine', t = 0, d = 0.2, v = 0.25, a = 0.008 } = {}) {
-    if (!ac() || ctx.state !== 'running') return;
-    const s = ctx.currentTime + t, o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, s);
-    if (to) o.frequency.exponentialRampToValueAtTime(Math.max(1, to), s + d);
-    g.gain.setValueAtTime(0.0001, s);
-    g.gain.exponentialRampToValueAtTime(v, s + a);
-    g.gain.exponentialRampToValueAtTime(0.0001, s + a + d);
-    o.connect(g).connect(master); o.start(s); o.stop(s + a + d + 0.05);
-  }
-  function noise({ t = 0, d = 0.3, v = 0.2, freq = 1200, to, q = 0.8, type = 'bandpass' } = {}) {
-    if (!ac() || ctx.state !== 'running') return;
-    const s = ctx.currentTime + t, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-    n.buffer = noiseBuf; n.loop = true; f.type = type; f.Q.value = q;
-    f.frequency.setValueAtTime(freq, s); if (to) f.frequency.exponentialRampToValueAtTime(to, s + d);
-    g.gain.setValueAtTime(v, s); g.gain.exponentialRampToValueAtTime(0.0001, s + d);
-    n.connect(f).connect(g).connect(master); n.start(s, Math.random()); n.stop(s + d + 0.05);
-  }
-  const sfx = {
-    tap: () => tone({ freq: 520, to: 780, d: 0.07, v: 0.18, type: 'triangle' }),
-    pop: () => tone({ freq: 300, to: 900, d: 0.09, v: 0.25 }),
-    ding: () => { tone({ freq: 1047, d: 0.35, v: 0.2 }); tone({ freq: 1568, d: 0.5, v: 0.12, t: 0.06 }); },
-    snap: () => { noise({ d: 0.05, v: 0.3, freq: 2500 }); tone({ freq: 220, to: 160, d: 0.09, v: 0.3, type: 'triangle' }); },
-    whoosh: () => noise({ d: 0.45, v: 0.25, freq: 400, to: 2400 }),
-    oops: () => tone({ freq: 330, to: 220, d: 0.28, v: 0.16, type: 'triangle' }), // 温和的“不对哦”
-    win: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone({ freq: f, t: i * 0.1, d: 0.35, v: 0.2, type: 'triangle' })),
-    horn: () => { for (const f of [370, 466]) tone({ freq: f, d: 0.35, v: 0.12, type: 'sawtooth' }); },
+  // Every sound goes through sound.js: recorded instruments, recorded speech, sequenced music.
+  // Silent until the first touch has unlocked audio and the samples are decoded.
+  const here = document.currentScript.src.replace(/[^/]*$/, ''), game = (location.pathname.match(/([a-z]+)\.html$/) || [])[1];
+  const pack = game && game !== 'index' ? game : 'home'; let snd = null, tune = null, song = null;
+  const engine = () => {
+    if (!snd && ac() && window.makeSound) { snd = makeSound(ctx, master); snd.loadVoice(pack); snd.load().then(play); }
+    return snd;
   };
-
-  // 中文语音。新的一句会打断旧的；没有语音的设备上静默跳过
-  let voice = null;
-  const pick = () => {
-    const vs = window.speechSynthesis ? speechSynthesis.getVoices().filter(v => /^zh[-_]CN/i.test(v.lang)) : [];
-    voice = vs.find(v => /premium|enhanced|增强|优质/i.test(v.name)) || vs.find(v => /tingting|婷婷/i.test(v.name)) || vs[0] || null;
-  };
-  if (window.speechSynthesis) { pick(); speechSynthesis.addEventListener?.('voiceschanged', pick); }
-  function say(text, { rate = 0.95, pitch = 1.15 } = {}) {
-    if (muted || !window.speechSynthesis) return;
-    try {
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'zh-CN'; if (voice) u.voice = voice; u.rate = rate; u.pitch = pitch;
-      speechSynthesis.speak(u);
-    } catch {}
-  }
+  const live = () => ctx && ctx.state === 'running' && !muted ? engine() : null;
+  const tone = o => { live()?.tone(o); }, noise = o => { live()?.noise(o); }, say = t => live()?.say(t);
+  const sfx = Object.fromEntries(['tap', 'pop', 'ding', 'snap', 'whoosh', 'oops', 'win', 'horn'].map(k => [k, () => { live()?.sfx[k](); }]));
+  // Music: name a tune from songs.js; it starts when it can and keeps going until another is named
+  function play() { if (song?.id === tune) return; song?.stop(); song = null; if (tune && window.SONGS?.[tune] && snd?.bank.shaker?.[2]) { song = snd.song(SONGS[tune]); song.id = tune; song.start(); } }
+  function music(id) { tune = id; if (snd) play(); }
+  addEventListener('load', () => window.makeSound?.preload(pack));
+  for (const f of ['sound.js', 'songs.js']) if (!document.querySelector(`script[src$="${f}"]`)) { const e = document.createElement('script'); e.src = here + f; e.async = false; document.head.append(e); }
   function setMuted(m) {
     muted = m; store.set('muted', m);
     if (master) master.gain.value = m ? 0 : 0.8;
-    if (m) try { speechSynthesis.cancel(); } catch {}
+    if (m) snd?.hush();
   }
 
-  // 全屏画布，按 CSS 像素作图；onResize(w,h) 会先调一次
+  // Full-screen canvas drawn in CSS pixels; onResize(w,h) is called once up front
   function canvas(el, onResize) {
     const g = el.getContext('2d');
     const fit = () => {
@@ -114,7 +78,7 @@
     addEventListener('resize', fit); fit();
     return g;
   }
-  // fn(dt秒, 总秒)；切到后台自动停，dt 上限 0.05
+  // fn(dt seconds, total seconds); stops in the background, dt capped at 0.05
   function loop(fn) {
     let last = 0, total = 0;
     requestAnimationFrame(function f(now) {
@@ -125,7 +89,7 @@
     });
   }
 
-  // 撒花：盖在最上层，不挡触控
+  // Confetti: on top of everything, never blocks touch
   let cv, cg, bits = [], running = false;
   function confetti(x = innerWidth / 2, y = innerHeight / 3, { n = 90, colors = ['#ff5a5f', '#ffc93c', '#2ec4b6', '#3a86ff', '#ff8fab', '#ffffff'] } = {}) {
     if (!cv) {
@@ -154,6 +118,6 @@
   }
 
   addEventListener('message', e => { if (e.data?.kidsgames === 'mute') setMuted(!!e.data.value); });
-  window.Kit = { store, get ctx() { return ac(); }, get out() { ac(); return master; }, get muted() { return muted; }, setMuted, tone, noise, sfx, say, canvas, loop, confetti,
+  window.Kit = { store, get ctx() { return ac(); }, get out() { ac(); return master; }, get muted() { return muted; }, setMuted, tone, noise, sfx, say, music, get snd() { return live(); }, cry(k) { return live()?.cry(k); }, canvas, loop, confetti,
     praise() { const p = ['太棒了！', '真厉害！', '做得好！', '你真行！', '哇，成功啦！']; Kit.say(p[Math.random() * p.length | 0]); } };
 })();

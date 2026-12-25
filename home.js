@@ -1,4 +1,4 @@
-// 首页场景：黄昏海面上的八座小岛，一条高架铁路穿过中间。正交等距镜头，固定不动。
+// Home scene: eight little islands on a sea at dusk with an elevated railway between them. Fixed isometric camera.
 window.HomeScene = (() => {
 const T = THREE, AZ = Math.PI / 4, EL = 0.6;
 const C = { ink: '#2c3a55', stone: '#efd9c4', stone2: '#d9b8a3', coral: '#d8674f', ochre: '#e6a950', teal: '#3b8288', sage: '#7f9f7a', moss: '#5d8370', blush: '#eab59c', white: '#fff6ea', slate: '#39425f', glass: '#4d6d8c', wood: '#b9825a' };
@@ -11,13 +11,13 @@ function rr(w, d, r) {
   s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.absarc(x + w - r, y + r, r, -Math.PI / 2, 0); s.lineTo(x + w, y + d - r); s.absarc(x + w - r, y + d - r, r, 0, Math.PI / 2);
   s.lineTo(x + r, y + d); s.absarc(x + r, y + d - r, r, Math.PI / 2, Math.PI); s.lineTo(x, y + r); s.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5); return s;
 }
-// 圆角板：底面在 y=0
+// Rounded slab, bottom at y=0
 function slab(w, h, d, r, m, x, y, z, bevel = .03) {
   const b = Math.min(bevel, h / 2 - .001), g = new T.ExtrudeGeometry(rr(w - 2 * b, d - 2 * b, r), { depth: h - 2 * b, bevelSize: b, bevelThickness: b, bevelSegments: 3, curveSegments: 10 });
   g.rotateX(-Math.PI / 2); g.translate(0, b, 0); return mesh(g, m, x, y, z);
 }
 const cyl = (r1, r2, h, m, x, y, z, n = 28) => mesh(new T.CylinderGeometry(r1, r2, h, n), m, x, y + h / 2, z);
-// 沿 x 放样：[x, 半宽, 底y, 顶y]，截面是超椭圆
+// Loft along x: [x, half width, bottom y, top y], superellipse section
 function loft(sec, m, p = 3.4, n = 28) {
   const pos = [], idx = [];
   sec.forEach(([x, w, y0, y1]) => { for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), f = v => Math.sign(v) * Math.abs(v) ** (2 / p); pos.push(x, (y0 + y1) / 2 + f(s) * (y1 - y0) / 2, f(c) * w); } });
@@ -44,7 +44,7 @@ function tree(x, z, s = 1, c = C.sage) {
   const a = mesh(new T.SphereGeometry(.19, 18, 14), mat(c), 0, .36, 0); a.scale.y = 1.25; g.add(a); g.position.set(x, 0, z); g.scale.setScalar(s); return g;
 }
 const cone = (x, z, s = 1, c = C.moss) => { const g = new T.Group(); g.add(cyl(.02, .03, .12, mat(C.wood), 0, 0, 0, 8), cyl(0, .17, .62, mat(c), 0, .1, 0, 20)); g.position.set(x, 0, z); g.scale.setScalar(s); return g; };
-function arch(w, h, t, d, m) { // 拱门，宽沿 x
+function arch(w, h, t, d, m) { // Archway, width along x
   const s = rr(w, h, .04), o = new T.Path(), r = (w - 2 * t) / 2; o.moveTo(-r, -h / 2 - .1); o.lineTo(-r, h / 2 - t - r); o.absarc(0, h / 2 - t - r, r, Math.PI, 0, true); o.lineTo(r, -h / 2 - .1);
   const q = new T.Shape(); q.moveTo(-w / 2, -h / 2); q.lineTo(-r, -h / 2); q.lineTo(-r, h / 2 - t - r); q.absarc(0, h / 2 - t - r, r, Math.PI, 0, true); q.lineTo(r, -h / 2); q.lineTo(w / 2, -h / 2); q.lineTo(w / 2, h / 2); q.lineTo(-w / 2, h / 2);
   const g = new T.ExtrudeGeometry(q, { depth: d - .04, bevelSize: .02, bevelThickness: .02, bevelSegments: 2, curveSegments: 24 }); g.translate(0, h / 2, -d / 2 + .02); return mesh(g, m);
@@ -71,7 +71,7 @@ function steam() {
 const line = (pts, r, m, closed) => { const c = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p)), closed); return [mesh(new T.TubeGeometry(c, 120, r, 6, closed), m), c]; };
 const follow = (o, c, u, y = 0) => { u = ((u % 1) + 1) % 1; const p = c.getPointAt(u), t = c.getTangentAt(u); o.position.set(p.x, p.y + y, p.z); o.rotation.y = Math.atan2(-t.z, t.x); };
 
-// 每座岛：build(g) 往 g 里放东西，返回每帧动画
+// Each island: build(g) adds objects to g and returns its per-frame animation
 const ISLES = {
   rail(g) {
     const pts = Array.from({ length: 16 }, (_, i) => { const a = i / 16 * 6.283; return [Math.cos(a) * 1.02, .05, Math.sin(a) * .98]; });
@@ -148,7 +148,7 @@ const ISLES = {
   },
 };
 
-// 把一组不动的零件按材质合成几个网格，减少绘制调用
+// Merge static parts by material to cut draw calls
 function bake(g, list = [...g.children]) {
   const by = new Map(); g.updateMatrixWorld(true); const inv = g.matrixWorld.clone().invert(), n3 = new T.Matrix3(), v = new T.Vector3();
   for (const c of list) { c.traverse(o => {
@@ -173,7 +173,7 @@ return function create(canvas, ids, onLayout) {
   scene.add(new T.HemisphereLight('#ffe9d6', '#7b6f9e', 1.75));
   const sun = new T.DirectionalLight('#ffd0a0', 3.6); sun.position.set(-3, 13, 14); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006; sun.shadow.normalBias = .03; sun.shadow.radius = 5;
   const sc = sun.shadow.camera; scene.add(sun);
-  // 反射用的小天空
+  // Small sky for reflections
   const es = new T.Scene(), eg = new T.SphereGeometry(10, 24, 12), ec = [], p = eg.attributes.position, a = new T.Color('#f7b58f'), b = new T.Color('#8f9cc4'), w = new T.Color('#6f6a8c'); for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 10, c = y > 0 ? a.clone().lerp(b, y) : a.clone().lerp(w, Math.min(1, -y * 3)); ec.push(c.r, c.g, c.b); }
   eg.setAttribute('color', new T.Float32BufferAttribute(ec, 3)); es.add(new T.Mesh(eg, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide }))); const sb = new T.Mesh(new T.BoxGeometry(4, 2, 4), new T.MeshBasicMaterial({ color: new T.Color(6, 5, 4) })); sb.position.set(-2, 7, 4); es.add(sb);
   const pm = new T.PMREMGenerator(r); scene.environment = pm.fromScene(es, .04).texture; pm.dispose();
@@ -186,7 +186,7 @@ return function create(canvas, ids, onLayout) {
     const hit = new T.Mesh(new T.CylinderGeometry(2, 2, 2.4, 12), new T.MeshBasicMaterial()); hit.visible = false; hit.position.y = .5; g.add(hit); hit.userData.i = i;
     return { id, g, anim, hit, lift: 0, v: 0, target: 0, ph: i * 1.7 };
   });
-  // 高架铁路
+  // Elevated railway
   const via = new T.Group(); via.rotation.y = AZ; scene.add(via);
   { const st = mat(C.stone); const n = 26, step = 1.5; for (let i = 0; i < n; i++) { const x = (i - n / 2 + .5) * step; const s = arch(step, 1.0, .22, .5, st); s.position.set(x, -.62, 0); via.add(s); }
     via.add(slab(n * step, .08, .62, .02, mat(C.stone2), 0, .38, 0, .02)); for (const z of [-.12, .12]) via.add(slab(n * step, .03, .03, .004, mat(C.ink, { metalness: .5, roughness: .35 }), 0, .46, z, .004)); }

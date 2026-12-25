@@ -42,6 +42,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px;border-radi
 <script src="three.min.js"></script>
 <script src="home.js"></script>
 <script src="kit.js"></script>
+<script src="sound.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -99,7 +100,7 @@ $('home').addEventListener('pointerdown', e => {
 addEventListener('pointerup', e => { if (e.pointerId !== pid) return; pid = null; if (downId) open(downId); downId = null; });
 addEventListener('pointercancel', e => { if (e.pointerId === pid) { pid = null; downId = null; if (!busy) world.hold(null); } });
 $('tags').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.id) open(e.target.dataset.id); });
-// 回车站要按住 0.6 秒，免得孩子手掌误碰
+// Hold for 0.6 s to return home, so a resting palm does not trigger it
 let held = 0, raf = 0;
 const b = $('back');
 const stop = () => { cancelAnimationFrame(raf); b.style.setProperty('--p', '0%'); };
