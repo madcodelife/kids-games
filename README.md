@@ -12,7 +12,7 @@ The games themselves are in Chinese, but no reading is needed to play.
 | Car Wash (洗车店) | Hose off the mud, scrub, rinse and dry |
 | City Driver (小司机) | Drive eight kinds of vehicles around town on small missions |
 | High-Speed Train (开高铁) | Pull into stations and match passengers to carriages by ticket color |
-| Little Plane (小飞机) | Fly a small plane through the clouds |
+| Little Plane (小飞机) | Fly airliners, fighter jets, a cargo plane, a radar plane, a helicopter and more through the clouds |
 | Car Factory (造汽车) | Put cars together from parts, or invent your own |
 | Parking Puzzle (挪车车) | Slide cars out of the way to free the one that is stuck |
 | Draw a Road (画马路) | Draw a road and watch the car follow it |
