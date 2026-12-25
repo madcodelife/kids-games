@@ -1,32 +1,34 @@
-# 小小车站
+# Little Station
 
-给 3 到 7 岁孩子玩的 8 款车、火车、飞机小游戏，为 iPad 触控设计，打开网页就能玩。
+Eight small games about cars, trains and planes for children aged 3 to 7. Designed for iPad touch, and playable straight from the browser.
 
-**开始玩：https://madcodelife.github.io/kids-games/**
+**Play: https://madcodelife.github.io/kids-games/**
 
-| 游戏 | 玩什么 |
+The games themselves are in Chinese, but no reading is needed to play.
+
+| Game | What you do |
 |---|---|
-| 修铁路 | 拼好轨道，让小火车通过 |
-| 洗车店 | 冲泥、搓泡泡、冲水、擦干 |
-| 小司机 | 在城里开 8 种车做任务 |
-| 开高铁 | 开车进站，按车票颜色送乘客上车 |
-| 小飞机 | 开着小飞机穿云飞行 |
-| 造汽车 | 装零件造车，还能自己发明 |
-| 挪车车 | 挪开挡路的车，把车开出来 |
-| 画马路 | 画出一条路，车就沿着开 |
+| Fix the Railway (修铁路) | Lay the missing track so the little train can get through |
+| Car Wash (洗车店) | Hose off the mud, scrub, rinse and dry |
+| City Driver (小司机) | Drive eight kinds of vehicles around town on small missions |
+| High-Speed Train (开高铁) | Pull into stations and match passengers to carriages by ticket color |
+| Little Plane (小飞机) | Fly a small plane through the clouds |
+| Car Factory (造汽车) | Put cars together from parts, or invent your own |
+| Parking Puzzle (挪车车) | Slide cars out of the way to free the one that is stuck |
+| Draw a Road (画马路) | Draw a road and watch the car follow it |
 
-## 小提示
+## Tips
 
-- 在 iPad 的 Safari 里点“分享 → 添加到主屏幕”，就能像 App 一样全屏打开。
-- 退出游戏要按住左上角的小房子，轻点没有反应，这是为了防止误碰。
-- 没有广告，没有内购，不收集任何数据；进度只存在本机浏览器里。
+- On iPad, open the page in Safari and choose Share → Add to Home Screen to launch it like an app.
+- To leave a game, press and hold the house button in the top-left corner. A quick tap does nothing, so small hands don't quit by accident.
+- No ads, no purchases, no data collection. Progress is stored only in the browser.
 
-## 本地运行
+## Run locally
 
 ```sh
 python3 -m http.server 8000
 ```
 
-然后打开 http://localhost:8000 。没有构建步骤：`index.html` 和 `home.js` 是首页，`kit.js` 是公共底座，每款游戏是 `games/` 下的一个 HTML 文件。
+Then open http://localhost:8000. There is no build step: `index.html` and `home.js` are the home screen, `kit.js` holds shared helpers, and each game is a single HTML file in `games/`.
 
-3D 画面使用 [three.js](https://threejs.org)（MIT 许可）。
+3D scenes use [three.js](https://threejs.org) (MIT license).
