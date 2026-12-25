@@ -155,5 +155,5 @@
 
   addEventListener('message', e => { if (e.data?.kidsgames === 'mute') setMuted(!!e.data.value); });
   window.Kit = { store, get ctx() { return ac(); }, get out() { ac(); return master; }, get muted() { return muted; }, setMuted, tone, noise, sfx, say, canvas, loop, confetti,
-    praise() { const p = ['太棒了！', '真厉害！', '做得好！', '你真行！', '哇，成功啦！']; say(p[Math.random() * p.length | 0]); } };
+    praise() { const p = ['太棒了！', '真厉害！', '做得好！', '你真行！', '哇，成功啦！']; Kit.say(p[Math.random() * p.length | 0]); } };
 })();

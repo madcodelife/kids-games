@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>小小车站 · 试听</title>
+<style>
+:root{--ink:#2b3553;--soft:#5d6480;--card:#fffaf2;--line:#e9d9c6;--go:#c8573f}
+*{box-sizing:border-box}
+html{background:#ffe2ba}
+body{margin:0;min-height:100vh;color:var(--ink);background:linear-gradient(#cdc6e6,#f0cfd0 38%,#fbd3b6 72%,#ffe2ba);font-family:"PingFang SC","Hiragino Sans GB",system-ui,sans-serif;line-height:1.55}
+main{max-width:1040px;margin:0 auto;padding:36px 20px 72px}
+h1{font-size:28px;font-weight:600;margin:0 0 4px}h2{font-size:20px;font-weight:600;margin:40px 0 4px}p{margin:0;color:var(--soft)}
+.row{display:grid;gap:16px;margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}
+.card{background:var(--card);border-radius:18px;padding:18px;box-shadow:0 8px 26px #6b4a5a1f}
+.card h3{margin:0;font-size:18px;font-weight:600}.card p{font-size:14px;margin-bottom:12px}
+button{font:inherit;color:inherit;border:0;cursor:pointer;border-radius:12px;min-height:46px;padding:9px 14px;background:#f5e9da;text-align:left;width:100%;margin-top:8px}
+button:active{transform:scale(.98)}button:focus-visible,a:focus-visible{outline:3px solid #7b6fb0;outline-offset:2px}
+button.on{background:#e3dcf2}button.main{background:var(--go);color:#fff;text-align:center;font-weight:600}button.main.on{background:#9d4130}
+.fx{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:16px}.fx button{margin:0;background:var(--card);text-align:center}
+a.go{display:inline-block;margin-top:16px;background:var(--go);color:#fff;text-decoration:none;padding:13px 24px;border-radius:14px;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>小小车站 · 试听</h1>
+<p>请打开声音。听完告诉我：选哪个人声，配乐和音效哪里还不好听。</p>
+<h2>1. 选一个人声</h2>
+<p>三个声音说同样的五句话。</p>
+<div class="row" id="voices"></div>
+<h2>2. 配乐</h2>
+<p>木琴唱主旋律，竖琴伴奏，加一点木鼓和沙锤。</p>
+<div class="row"><div class="card"><h3>《修铁路》新配乐</h3><p>约一分二十秒，中间有一段安静的竖琴</p><button class="main" id="music">播放</button></div></div>
+<h2>3. 音效</h2>
+<p>点一下听一个。</p>
+<div class="fx" id="fx"></div>
+<h2>4. 在游戏里听</h2>
+<p>《修铁路》已经换上新声音，人声先用“A 温柔姐姐”。</p>
+<a class="go" href="rail.html">试玩新声音版</a>
+</main>
+<script src="../sound.js"></script>
+<script>
+const V = [['serena', 'A 温柔姐姐', '暖、轻，像在讲睡前故事'], ['vivian', 'B 活泼姐姐', '亮一些，更有精神'], ['uncle_fu', 'C 沉稳叔叔', '低沉、厚实']];
+const L = ['哎呀，铁轨断了！把木头铁轨拖过去吧！', '小猪和小青蛙在等火车呢！', '红色火车到家啦！', '小河挡住路啦，给火车搭一座桥！', '哇，成功啦！'];
+const au = new Audio(); let on = null, queue = [];
+const stop = () => { au.pause(); queue = []; on?.classList.remove('on'); if (on?.id === 'music') on.textContent = '播放'; on = null; };
+const play = (src, b) => { on?.classList.remove('on'); on = b; b.classList.add('on'); au.src = src; au.play(); };
+au.onended = () => { const n = queue.shift(); if (n) setTimeout(() => play(...n), 350); else stop(); };
+for (const [id, name, note] of V) { const d = document.createElement('div'); d.className = 'card'; d.innerHTML = `<h3>${name}</h3><p>${note}</p>`; const bs = []; const all = document.createElement('button'); all.className = 'main'; all.textContent = '连着听五句'; d.append(all);
+  L.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; const a = [`${id}-${i}.mp3`, b]; bs.push(a); b.onclick = () => { stop(); play(...a); }; d.append(b); }); all.onclick = () => { stop(); queue = bs.slice(1); play(...bs[0]); }; document.getElementById('voices').append(d); }
+const mu = document.getElementById('music'); mu.onclick = () => { if (on === mu) return stop(); stop(); play('music.mp3', mu); mu.textContent = '停止'; };
+let s = null; const need = async () => { const AC = window.AudioContext || window.webkitAudioContext, c = window.__c ||= new AC(); c.resume(); s ||= makeSound(c, c.destination); await s.load(); return s; };
+const F = { '按钮': s => s.sfx.tap(), '拿起来': s => s.sfx.pop(), '铁轨拼上': s => { s.play('wood', 0, { v: .6 }); s.play('wood', 2, { v: .5, t: .07 }); s.play('marimba', 'c5', { v: .24, t: .07 }); s.play('marimba', 'g5', { v: .24, t: .17 }); }, '放错了': s => s.sfx.oops(), '答对了': s => s.sfx.ding(), '过关': s => s.sfx.win(), '小汽车喇叭': s => s.sfx.horn(),
+  '蒸汽火车汽笛': s => { s.pipe(['a4', 'c5', 'e5'], { d: .2, v: .13 }); s.pipe(['a4', 'c5', 'e5'], { t: .36, d: .85, v: .14 }); }, '动车喇叭': s => { s.pipe(['f4', 'a4'], { d: .3, v: .13, breath: .15 }); s.pipe(['a4', 'c5'], { t: .36, d: .6, v: .13, breath: .15 }); }, '绿皮车喇叭': s => s.pipe(['a3', 'c4', 'f4'], { d: .95, v: .16, breath: .2, cut: 1100 }) };
+for (const [n, f] of Object.entries(F)) { const b = document.createElement('button'); b.textContent = n; b.onclick = async () => { stop(); f(await need()); }; document.getElementById('fx').append(b); }
+</script>
+</body>
+</html>
