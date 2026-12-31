@@ -45,8 +45,8 @@
 
   // Every sound goes through sound.js: recorded instruments, recorded speech, sequenced music.
   // Silent until the first touch has unlocked audio and the samples are decoded.
-  const here = document.currentScript.src.replace(/[^/]*$/, ''), game = (location.pathname.match(/([a-z]+)\.html$/) || [])[1];
-  const pack = game && game !== 'index' ? game : 'home'; let snd = null, tune = null, song = null;
+  const here = document.currentScript.src.replace(/[^/]*$/, ''), game = (location.pathname.match(/\/games\/([a-z]+)(\.html)?$/) || [])[1]; // some hosts drop .html
+  const pack = game || 'home'; let snd = null, tune = null, song = null;
   const engine = () => {
     if (!snd && ac() && window.makeSound) { snd = makeSound(ctx, master); snd.loadVoice(pack); snd.load().then(play); }
     return snd;
