@@ -2,7 +2,7 @@
 
 Eight small games about cars, trains and planes for children aged 3 to 7. Designed for iPad touch, and playable straight from the browser.
 
-**Play: https://madcodelife.github.io/kids-games/**
+**Play: https://games.madcodelife.com/**
 
 The games themselves are in Chinese, but no reading is needed to play.
 
